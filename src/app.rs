@@ -439,13 +439,41 @@ impl App {
             "folder",
             &theme::paint(&tools::pretty_path(&self.cwd), MUTED),
         );
+        let any_online = self
+            .reg
+            .providers
+            .iter()
+            .any(|p| matches!(p.status, Status::Online(_)));
+        if self.model.is_none() || !any_online {
+            line("");
+            line(&format!("  {}", theme::paint_bold("Get started", ACCENT)));
+            let step = |n: &str, cmd: &str, desc: &str| {
+                line(&format!(
+                    "  {}  {}{}",
+                    theme::paint(n, ACCENT),
+                    theme::paint_bold(&format!("{cmd:<18}"), TEXT),
+                    theme::paint(desc, MUTED)
+                ));
+            };
+            step(
+                "1",
+                "/key openrouter",
+                "paste an OpenRouter key — hundreds of cloud models",
+            );
+            step(
+                "2",
+                "ollama serve",
+                "or run local models with Ollama (no key needed)",
+            );
+            step("3", "/model", "pick a model, then just type a message");
+        }
         line("");
         line(&format!("  {}", widgets::rule(widgets::rule_w())));
         line("");
         line(&format!(
             "  {}",
             theme::paint(
-                "/help commands  ·  tab completes  ·  alt+enter newline  ·  ctrl+c cancels",
+                "/help commands  ·  tab completes  ·  ↑ history  ·  alt+enter newline  ·  ctrl+c cancels",
                 DIM
             )
         ));
@@ -652,41 +680,67 @@ impl App {
             "/copy" => self.cmd_copy(),
             "/version" => widgets::kv("clique", concat!("v", env!("CARGO_PKG_VERSION"))),
             other => {
+                let needle = other.trim_start_matches('/');
                 let near: Vec<&str> = COMMANDS
                     .iter()
                     .map(|c| c.name)
-                    .filter(|n| n.contains(other.trim_start_matches('/')))
+                    .filter(|n| n.contains(needle))
                     .collect();
-                if near.is_empty() {
-                    widgets::error(&format!("unknown command {other} — /help lists them"));
-                } else {
-                    widgets::error(&format!(
-                        "unknown command {other} — did you mean {}?",
-                        near.join(", ")
-                    ));
+                widgets::error(&format!("unknown command {other}"));
+                if !near.is_empty() {
+                    widgets::hint(&format!("did you mean {}?", near.join(", ")));
                 }
+                widgets::hint("/help lists every command · start a message with // to send text that begins with /");
             }
         }
         Flow::Continue
     }
 
     fn help(&self) {
-        widgets::section("Commands");
-        for c in COMMANDS.iter() {
-            let args = if c.args.is_empty() {
-                String::new()
-            } else {
-                format!(" {}", c.args)
-            };
-            let left = format!("{}{}", c.name, args);
-            let pad = 34usize.saturating_sub(left.chars().count());
-            line(&format!(
-                "  {}{}{}{}",
-                theme::paint(c.name, ACCENT),
-                theme::paint(&args, DIM),
-                " ".repeat(pad),
-                theme::paint(c.desc, MUTED)
-            ));
+        widgets::section("Getting started");
+        for tip in [
+            "type a message to chat — in agent mode the model can read, search, run and edit",
+            "start a message with // to send text that begins with /",
+            "↑ recalls earlier messages · ctrl+c cancels a reply or clears the line",
+        ] {
+            line(&format!("  {}", theme::paint(tip, MUTED)));
+        }
+        let groups: [(&str, &[&str]); 5] = [
+            (
+                "Chat",
+                &[
+                    "/help", "/mode", "/think", "/temp", "/system", "/image", "/retry", "/undo",
+                    "/clear", "/copy",
+                ],
+            ),
+            ("Models & providers", &["/model", "/key", "/providers"]),
+            ("Sessions", &["/save", "/load", "/export"]),
+            ("Agent", &["/tools", "/perms", "/yolo", "/cd", "/stats"]),
+            (
+                "Setup",
+                &["/path", "/desktop", "/config", "/version", "/quit"],
+            ),
+        ];
+        let mut shown: HashSet<&str> = HashSet::new();
+        for (title, names) in groups {
+            widgets::section(title);
+            for name in names {
+                let Some(c) = COMMANDS.iter().find(|c| c.name == *name) else {
+                    continue;
+                };
+                shown.insert(c.name);
+                self.help_row(c);
+            }
+        }
+        let rest: Vec<&Command> = COMMANDS
+            .iter()
+            .filter(|c| !shown.contains(c.name))
+            .collect();
+        if !rest.is_empty() {
+            widgets::section("Other");
+            for c in rest {
+                self.help_row(c);
+            }
         }
         widgets::section("Keys");
         let keys = [
@@ -711,6 +765,23 @@ impl App {
             ));
         }
         line("");
+    }
+
+    fn help_row(&self, c: &Command) {
+        let args = if c.args.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", c.args)
+        };
+        let left = format!("{}{}", c.name, args);
+        let pad = 34usize.saturating_sub(left.chars().count());
+        line(&format!(
+            "  {}{}{}{}",
+            theme::paint(c.name, ACCENT),
+            theme::paint(&args, DIM),
+            " ".repeat(pad),
+            theme::paint(c.desc, MUTED)
+        ));
     }
 
     async fn cmd_model(&mut self, arg: &str) {

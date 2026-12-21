@@ -187,7 +187,7 @@ fn wrap_plain(text: &str, width: usize) -> Vec<String> {
     out
 }
 
-/// Echo a submitted user message as a sage-railed block.
+/// Echo a submitted user message as a sage-marked block.
 pub fn user_message(text: &str) {
     let width = rule_w();
     let label = format!("{}{}", user_head(), theme::paint_bold("you", ACCENT2));
@@ -232,7 +232,9 @@ pub fn status_line(mode: &str, model: &str, cwd: &str, tokens: u64, images: usiz
     line(&format!("{}{}", head(), parts.join(&sep)));
 }
 
-pub fn assistant_header(label: &str) {
+/// Opening line of an assistant turn. Follow-up steps within the same turn are dimmer so
+/// the first header stays the anchor.
+pub fn assistant_header(label: &str, continuation: bool) {
     line("");
     let width = rule_w();
     let label_w = theme::visible_width(label);
@@ -242,11 +244,12 @@ pub fn assistant_header(label: &str) {
     } else {
         String::new()
     };
-    line(&format!(
-        "{}{}{tail}",
-        head(),
+    let name = if continuation {
+        theme::paint(label, MUTED)
+    } else {
         theme::paint_bold(label, TEXT)
-    ));
+    };
+    line(&format!("{}{name}{tail}", head()));
 }
 
 fn words_phrase(chars: usize) -> String {

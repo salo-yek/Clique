@@ -4,7 +4,7 @@ use crate::app::App;
 use crate::config::Mode;
 use crate::message::{trim_history, Message, Role, ToolCall};
 use crate::permissions::{Decision, Perm};
-use crate::providers::{ApiError, ChatRequest, Event, Usage};
+use crate::providers::{ApiError, ChatRequest, Event, ProviderSpec, Usage};
 use crate::textcalls::{self, TagFilter};
 use crate::tools::{self, Output};
 use crate::ui::markdown::Markdown;
@@ -58,6 +58,49 @@ pub enum ToolRun {
     Abort,
 }
 
+/// Turn a provider failure into a short, actionable explanation: (headline, optional detail).
+fn explain_error(e: &anyhow::Error, spec: Option<&ProviderSpec>) -> (String, Option<String>) {
+    let name = spec.map(|s| s.name.as_str()).unwrap_or("the provider");
+    let id = spec.map(|s| s.id.as_str()).unwrap_or("openrouter");
+    if let Some(api) = e.downcast_ref::<ApiError>() {
+        let m = api.message.trim();
+        let low = m.to_lowercase();
+        if low.contains("context")
+            && (low.contains("length") || low.contains("maximum") || low.contains("too long"))
+        {
+            return (
+                "the conversation is too long for this model".into(),
+                Some("/undo or /clear trims it · /model picks one with a bigger context".into()),
+            );
+        }
+        let head = match api.status {
+            401 | 403 => format!("{name} rejected the API key — run /key {id} to replace it"),
+            402 => format!("{name} says the account is out of credit"),
+            404 => format!("{name} doesn't know this model — run /model to pick another"),
+            429 => format!("{name} is rate limiting you — wait a moment, or switch with /model"),
+            s if s >= 500 => format!("{name} had a server error ({s}) — try again in a moment"),
+            s => format!("{name} returned HTTP {s}"),
+        };
+        let detail = (!m.is_empty() && m != "no details").then(|| m.to_string());
+        return (head, detail);
+    }
+    if let Some(re) = e.downcast_ref::<reqwest::Error>() {
+        if re.is_connect() || re.is_timeout() {
+            let where_ = spec.map(|s| s.base_url.as_str()).unwrap_or("the endpoint");
+            let hint = if spec.is_some_and(|s| s.local) {
+                "start it with `ollama serve`, then /providers refresh"
+            } else {
+                "check your connection, then /providers refresh"
+            };
+            return (
+                format!("couldn't reach {name} at {where_}"),
+                Some(hint.into()),
+            );
+        }
+    }
+    (format!("{e:#}"), None)
+}
+
 async fn ctrl_c() {
     let _ = tokio::signal::ctrl_c().await;
 }
@@ -91,7 +134,7 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
     let mut first_step = true;
 
     if !plain {
-        widgets::assistant_header(&label);
+        widgets::assistant_header(&label, false);
     }
 
     let base_len = app.history.len();
@@ -275,7 +318,11 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
                         continue;
                     }
                 }
-                widgets::error(&format!("{e:#}"));
+                let (head, detail) = explain_error(&e, app.reg.provider(&pid).map(|p| &p.spec));
+                widgets::error(&head);
+                if let Some(d) = detail {
+                    widgets::hint(&d);
+                }
                 unsend(app);
                 return Ok(());
             }
@@ -372,7 +419,7 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
             return Ok(());
         }
         if !plain {
-            widgets::assistant_header(&label);
+            widgets::assistant_header(&label, true);
         }
     }
     if step >= app.cfg.max_agent_steps {
@@ -518,4 +565,71 @@ pub async fn run_tool(app: &mut App, call: &ToolCall) -> ToolRun {
         widgets::tool_end(out.ok, &out.summary, t.elapsed().as_millis());
     }
     ToolRun::Done(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::Kind;
+
+    fn spec(id: &str, name: &str, local: bool) -> ProviderSpec {
+        ProviderSpec {
+            id: id.into(),
+            name: name.into(),
+            kind: Kind::OpenRouter,
+            base_url: "https://openrouter.ai/api/v1".into(),
+            key_env: None,
+            needs_key: true,
+            headers: Vec::new(),
+            local,
+            key_url: None,
+        }
+    }
+
+    #[test]
+    fn explains_auth_errors() {
+        let e = anyhow::Error::new(ApiError {
+            status: 401,
+            message: "Missing Authentication".into(),
+        });
+        let (head, detail) = explain_error(&e, Some(&spec("openrouter", "OpenRouter", false)));
+        assert!(head.contains("/key openrouter"), "{head}");
+        assert_eq!(detail.as_deref(), Some("Missing Authentication"));
+    }
+
+    #[test]
+    fn explains_rate_limits_and_missing_models() {
+        let e = anyhow::Error::new(ApiError {
+            status: 429,
+            message: "slow down".into(),
+        });
+        let (head, _) = explain_error(&e, Some(&spec("openrouter", "OpenRouter", false)));
+        assert!(head.contains("rate limiting"), "{head}");
+
+        let e = anyhow::Error::new(ApiError {
+            status: 404,
+            message: "no such model".into(),
+        });
+        let (head, _) = explain_error(&e, Some(&spec("openrouter", "OpenRouter", false)));
+        assert!(head.contains("/model"), "{head}");
+    }
+
+    #[test]
+    fn explains_context_length() {
+        let e = anyhow::Error::new(ApiError {
+            status: 400,
+            message: "This model's maximum context length is 8192 tokens".into(),
+        });
+        let (head, detail) = explain_error(&e, Some(&spec("openrouter", "OpenRouter", false)));
+        assert!(head.contains("too long"), "{head}");
+        assert!(detail.unwrap().contains("/undo"));
+    }
+
+    #[test]
+    fn falls_back_to_the_raw_message() {
+        let e = anyhow::anyhow!("something odd happened");
+        let (head, detail) = explain_error(&e, None);
+        assert_eq!(head, "something odd happened");
+        assert!(detail.is_none());
+    }
 }

@@ -1,7 +1,7 @@
 //! Line editor: history, multi-line input, bracketed paste, word motions and a
 //! slash-command menu with ghost-text completion.
 
-use super::theme::{self, ACCENT, DIM, MUTED};
+use super::theme::{self, ACCENT, DIM, FAINT, MUTED};
 use crossterm::event::{
     self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind,
     KeyModifiers,
@@ -28,6 +28,8 @@ pub struct Editor {
     path: Option<PathBuf>,
     commands: &'static [Command],
     pub models: Vec<String>,
+    /// Dim text shown on an empty prompt (e.g. "ask anything · / for commands").
+    pub placeholder: Option<String>,
     last_rows: usize,
 }
 
@@ -60,6 +62,7 @@ impl Editor {
             path,
             commands,
             models: Vec::new(),
+            placeholder: None,
             last_rows: 0,
         }
     }
@@ -254,7 +257,7 @@ impl Editor {
             KeyCode::Up => {
                 if !menu.is_empty() {
                     st.sel = if st.sel == 0 {
-                        menu.len().min(MENU_MAX) - 1
+                        menu.len() - 1
                     } else {
                         st.sel - 1
                     };
@@ -266,7 +269,7 @@ impl Editor {
             }
             KeyCode::Down => {
                 if !menu.is_empty() {
-                    st.sel = (st.sel + 1) % menu.len().min(MENU_MAX);
+                    st.sel = (st.sel + 1) % menu.len();
                 } else if cur_line(st) < line_count(st) - 1 {
                     move_vertical(st, 1);
                 } else {
@@ -404,11 +407,20 @@ impl Editor {
             }
             row += lw.max(1).div_ceil(width);
         }
+        if !final_ && menu.is_empty() && st.buf.is_empty() {
+            if let Some(p) = &self.placeholder {
+                let room = width.saturating_sub(pw + 1);
+                if room > 8 {
+                    out.push_str(&theme::paint(&theme::truncate(p, room), FAINT));
+                }
+            }
+        }
         if end.1 == 0 && end_w > 0 {
             out.push_str("\r\n");
         }
         let mut menu_rows = 0usize;
-        for (i, c) in menu.iter().take(MENU_MAX).enumerate() {
+        let start = menu_window(menu.len(), sel, MENU_MAX);
+        for (i, c) in menu.iter().enumerate().skip(start).take(MENU_MAX) {
             let pointer = if i == sel {
                 theme::paint("❯", ACCENT)
             } else {
@@ -455,7 +467,10 @@ impl Editor {
             out.push_str(&format!(
                 "\r\n{}{}",
                 " ".repeat(pw),
-                theme::paint(&format!("… {} more", menu.len() - MENU_MAX), DIM)
+                theme::paint(
+                    &format!("{} of {} · ↑↓ to scroll", sel + 1, menu.len()),
+                    DIM
+                )
             ));
             menu_rows += 1;
         }
@@ -471,6 +486,15 @@ impl Editor {
         st.rows_above = target.0;
         print_raw(&out);
     }
+}
+
+/// First index of the visible window for a menu of `len` entries with `sel` selected.
+fn menu_window(len: usize, sel: usize, max: usize) -> usize {
+    if len <= max || max == 0 {
+        return 0;
+    }
+    let sel = sel.min(len - 1);
+    sel.saturating_sub(max - 1).min(len - max)
 }
 
 fn print_raw(s: &str) {
@@ -652,5 +676,16 @@ mod tests {
         assert_eq!(m, vec!["/model", "/mode"]);
         let s = st("/model x", 8);
         assert!(e.matches(&s).is_empty());
+    }
+
+    #[test]
+    fn menu_window_follows_selection() {
+        assert_eq!(menu_window(3, 0, 8), 0);
+        assert_eq!(menu_window(26, 0, 8), 0);
+        assert_eq!(menu_window(26, 7, 8), 0);
+        assert_eq!(menu_window(26, 8, 8), 1);
+        assert_eq!(menu_window(26, 25, 8), 18);
+        assert_eq!(menu_window(26, 99, 8), 18);
+        assert_eq!(menu_window(26, 3, 0), 0);
     }
 }

@@ -256,6 +256,7 @@ async fn main() -> ExitCode {
     }
 
     let mut last_interrupt: Option<Instant> = None;
+    app.editor.placeholder = Some("ask anything · / for commands · ↑ for history".into());
     loop {
         app.show_status();
         let (p, w) = widgets::prompt(app.mode == Mode::Agent);
@@ -282,6 +283,9 @@ async fn main() -> ExitCode {
                     app.editor.clear_submitted();
                     continue;
                 }
+                app.editor.placeholder = None;
+                // A bare `?` is shorthand for /help.
+                let trimmed = if trimmed == "?" { "/help" } else { trimmed };
                 // `//text` sends a message that starts with a slash.
                 let run = if trimmed.starts_with('/') && !trimmed.starts_with("//") {
                     match app.command(trimmed).await {

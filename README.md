@@ -26,7 +26,8 @@ Clique is a single binary that turns your terminal into a chat and agent workspa
 - **Streaming Markdown** — headings, lists, tables with borders, code blocks and inline code are formatted *as the tokens arrive*, word-wrapped to your terminal. User turns, replies and reasoning each get a clean margin and their own quiet colour.
 - **Reasoning-aware** — thinking models show a compact italic *"thought for 3.1s"* line, or unfold their reasoning in muted copper with `/think show`. Reasoning is passed back between tool calls, as models like DeepSeek V4.1 require.
 - **Vision** — attach screenshots with `/image`, or let the agent open images with `view_image`.
-- **A real line editor** — history, multi-line input, bracketed paste, word motions, and a slash-command menu with ghost-text completion.
+- **A real line editor** — history, multi-line input, bracketed paste, word motions, and a slash-command menu with ghost-text completion that scrolls through every match.
+- **Friendly by default** — actionable errors (a rejected key points at `/key`, an unreachable Ollama at `ollama serve`), a grouped `/help` (or just `?`), a *Get started* checklist when no provider is connected, and a prompt hint until your first message.
 - **Sessions** — conversations autosave; `clique -c` resumes, `/save` and `/load` keep named ones, `/export` writes Markdown.
 - **Desktop & PATH integration** — `clique --install-desktop` (or `/desktop install`) adds a double-click launcher and app-menu entry; `/path add` links the binary into `~/.local/bin` and updates your shell PATH, and `/path remove` undoes it.
 - **Scriptable** — `git diff | clique "write a commit message"` prints plain text when piped.
