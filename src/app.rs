@@ -475,6 +475,10 @@ impl App {
         if let Some(w) = self.home_warning() {
             intro.push(String::new());
             intro.push(format!("{margin}  {w}"));
+            intro.push(String::new());
+        } else {
+            intro.push(String::new());
+            intro.push(String::new());
         }
         if crate::ui::screen::active() {
             crate::ui::screen::set_intro(Some(intro));

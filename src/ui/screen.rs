@@ -321,16 +321,36 @@ impl Screen {
             self.last_size = (0, 0);
         }
         let dock_h = self.dock.len().min(rows);
-        let body_h = rows - dock_h;
-        let dock_top = body_h;
         let dock_lines: &[String] = if self.dock.len() > dock_h {
             &self.dock[self.dock.len() - dock_h..]
         } else {
             &self.dock
         };
+        let intro_only = self.intro.is_some()
+            && self.transcript.is_empty()
+            && self.partial.is_empty()
+            && self.live.is_empty();
 
-        let mut grid = self.compose_body(body_h, cols);
-        grid.resize(rows, String::new());
+        let mut grid;
+        let dock_top;
+        if let (true, Some(intro), Some(top)) = (
+            intro_only,
+            self.intro.as_ref(),
+            home_top(rows, self.intro.as_ref().map_or(0, Vec::len), dock_h),
+        ) {
+            grid = vec![String::new(); rows];
+            for (i, line) in intro.iter().enumerate() {
+                if top + i < rows {
+                    grid[top + i] = fit_line(line, cols);
+                }
+            }
+            dock_top = top + intro.len();
+        } else {
+            let body_h = rows - dock_h;
+            grid = self.compose_body(body_h, cols);
+            grid.resize(rows, String::new());
+            dock_top = body_h;
+        }
         for (i, line) in dock_lines.iter().enumerate() {
             if dock_top + i < rows {
                 grid[dock_top + i] = fit_line(line, cols);
@@ -369,6 +389,12 @@ impl Screen {
         let _ = out.write_all(buf.as_bytes());
         let _ = out.flush();
     }
+}
+
+/// Top row for the home screen's combined wordmark and composer block.
+fn home_top(rows: usize, intro_h: usize, dock_h: usize) -> Option<usize> {
+    let total = intro_h + dock_h;
+    (total <= rows).then(|| (rows - total) / 2)
 }
 
 /// Keep the visible part of a styled line within `cols`, preserving SGR colours and
@@ -455,6 +481,13 @@ mod tests {
         s.scroll = 2;
         let up = s.compose_body(4, 20);
         assert_eq!(up, vec!["line3", "line4", "line5", "live"]);
+    }
+
+    #[test]
+    fn home_top_centers_wordmark_and_composer_together() {
+        assert_eq!(home_top(36, 8, 4), Some(12));
+        assert_eq!(home_top(12, 8, 4), Some(0));
+        assert_eq!(home_top(10, 8, 4), None);
     }
 
     #[test]

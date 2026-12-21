@@ -27,7 +27,7 @@ Clique is a single binary that turns your terminal into a chat and agent workspa
 - **Reasoning-aware** — thinking models show a compact italic *"thought for 3.1s"* line, or unfold their reasoning in muted copper with `/think show`. Reasoning is passed back between tool calls, as models like DeepSeek V4.1 require.
 - **Vision** — attach screenshots with `/image`, or let the agent open images with `view_image`.
 - **A real line editor** — history, multi-line input, bracketed paste, word motions, `@file` path completion, and a fuzzy slash-command menu with highlighted matches that scrolls through every result.
-- **Friendly by default** — a calm home screen: the wordmark centred above a framed composer pinned to the bottom of the terminal, with one line of context under it (model · mode · folder, `? for shortcuts`). The transcript scrolls above the docked composer; <kbd>PgUp</kbd>/<kbd>PgDn</kbd> read back, <kbd>Esc</kbd> returns to the tail. Tool calls read like Claude Code's (`Read`, `Search`, `Update`, `Bash`), and errors point at the fix (`/key`, `ollama serve`).
+- **Friendly by default** — a calm home screen: the wordmark and framed composer centred together, with one line of context under it (model · mode · folder, `? for shortcuts`). Once you send the first message the composer pins to the bottom and the transcript scrolls above it; <kbd>PgUp</kbd>/<kbd>PgDn</kbd> read back, <kbd>Esc</kbd> returns to the tail. Tool calls read like Claude Code's (`Read`, `Search`, `Update`, `Bash`), and errors point at the fix (`/key`, `ollama serve`).
 - **Sessions** — conversations autosave; `clique -c` resumes, `/save` and `/load` keep named ones, `/export` writes Markdown.
 - **Desktop & PATH integration** — `clique --install-desktop` (or `/desktop install`) adds a double-click launcher and app-menu entry; `/path add` links the binary into `~/.local/bin` and updates your shell PATH, and `/path remove` undoes it.
 - **Scriptable** — `git diff | clique "write a commit message"` prints plain text when piped.
@@ -81,7 +81,7 @@ Then start it in your project folder:
 clique
 ```
 
-<img src="docs/screenshots/welcome.png" alt="Clique home screen: wordmark centred above a composer pinned to the bottom of the terminal, with one line of context underneath" width="860">
+<img src="docs/screenshots/welcome.png" alt="Clique home screen: wordmark and framed composer centred together, with one line of context underneath" width="860">
 
 ### One-shot and pipes
 
