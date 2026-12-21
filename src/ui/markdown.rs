@@ -8,9 +8,7 @@
 //! Control characters (including ESC) from the model are dropped so model output can't
 //! drive the terminal.
 
-use super::theme::{
-    self, ACCENT, ACCENT2, CODE, DIM, FAINT, INLINE_CODE, MUTED, TEXT, THINK_LINE, THINK_TEXT,
-};
+use super::theme::{self, ACCENT, ACCENT2, CODE, DIM, FAINT, INLINE_CODE, MUTED, TEXT, THINK_TEXT};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -65,17 +63,14 @@ impl Markdown {
         Self::with_margin(width, false)
     }
 
-    /// Dim, italic rendering with a `┊` gutter, for model reasoning.
+    /// Dim, italic rendering for model reasoning.
     pub fn reasoning(width: usize) -> Self {
         Self::with_margin(width, true)
     }
 
     fn with_margin(width: usize, reasoning: bool) -> Self {
-        let (margin, margin_w) = if reasoning {
-            (format!("  {} ", theme::paint("┊", THINK_LINE)), 4)
-        } else {
-            (format!("  {} ", theme::paint("▏", FAINT)), 4)
-        };
+        let margin = "    ".to_string();
+        let margin_w = 4;
         Markdown {
             width: width.max(margin_w + 10),
             margin,
@@ -307,10 +302,11 @@ impl Markdown {
                 self.begin(start, prefix, w, cont, w, style);
             }
             Decision::Quote(start) => {
-                let prefix = format!("{}{} ", self.margin, theme::paint("│", FAINT));
+                let prefix = format!("{}{} ", self.margin, theme::paint("»", FAINT));
                 let w = self.margin_w + 2;
+                let cont = format!("{}  ", self.margin);
                 let style = format!("{}{}", theme::italic(), theme::fg(MUTED));
-                self.begin(start, prefix.clone(), w, prefix, w, style);
+                self.begin(start, prefix, w, cont, w, style);
             }
         }
     }
@@ -358,12 +354,8 @@ impl Markdown {
         self.started = true;
         self.blank_run = 0;
         let content = std::mem::take(&mut self.raw).replace('\t', "    ");
-        self.out.push_str(&format!(
-            "{}{} {}",
-            self.margin,
-            theme::paint("│", FAINT),
-            theme::fg(CODE)
-        ));
+        self.out
+            .push_str(&format!("{}  {}", self.margin, theme::fg(CODE)));
         self.out.push_str(&content);
         self.mode = Mode::Code;
     }
@@ -414,8 +406,7 @@ impl Markdown {
 
     fn blank_line(&mut self) {
         if self.in_code {
-            self.out
-                .push_str(&format!("{}{}\n", self.margin, theme::paint("│", FAINT)));
+            self.out.push('\n');
             return;
         }
         self.flush_table();
@@ -732,7 +723,8 @@ pub fn render_table(rows: &[String], avail: usize, margin: &str) -> String {
             widths[i] = widths[i].max(c.width());
         }
     }
-    let overhead = 3 * ncols + 1;
+    const GAP: usize = 3;
+    let overhead = GAP * ncols.saturating_sub(1);
     let budget = avail.saturating_sub(overhead).max(ncols * 3);
     while widths.iter().sum::<usize>() > budget {
         let (idx, max) = widths
@@ -746,13 +738,10 @@ pub fn render_table(rows: &[String], avail: usize, margin: &str) -> String {
         }
         widths[idx] -= 1;
     }
-    let line = |l: &str, m: &str, r: &str| -> String {
-        let segs: Vec<String> = widths.iter().map(|w| "─".repeat(w + 2)).collect();
-        format!("{margin}{}\n", border(&format!("{l}{}{r}", segs.join(m))))
-    };
-    let mut out = line("┌", "┬", "┐");
-    for (ri, r) in parsed.iter().enumerate() {
-        let mut s = format!("{margin}{}", border("│"));
+    let total: usize = widths.iter().sum::<usize>() + overhead;
+    let rule_line = || format!("{margin}{}\n", border(&"─".repeat(total)));
+    let render_row = |r: &[String], header: bool| -> String {
+        let mut cells = Vec::new();
         for (i, w) in widths.iter().enumerate() {
             let cell = r.get(i).map(String::as_str).unwrap_or("");
             let cell = if cell.width() > *w {
@@ -761,20 +750,25 @@ pub fn render_table(rows: &[String], avail: usize, margin: &str) -> String {
                 cell.to_string()
             };
             let pad = w.saturating_sub(cell.width());
-            let txt = if ri < header_rows {
-                theme::paint_bold(&cell, theme::TEXT)
+            let padded = format!("{cell}{}", " ".repeat(pad));
+            let txt = if header {
+                theme::paint_bold(&padded, theme::TEXT)
             } else {
-                cell
+                padded
             };
-            s.push_str(&format!(" {txt}{} {}", " ".repeat(pad), border("│")));
+            cells.push(txt);
         }
-        out.push_str(&s);
-        out.push('\n');
+        let gap = " ".repeat(GAP);
+        format!("{margin}{}\n", cells.join(&gap).trim_end())
+    };
+    let mut out = rule_line();
+    for (ri, r) in parsed.iter().enumerate() {
+        out.push_str(&render_row(r.as_slice(), ri < header_rows));
         if header_rows > 0 && ri + 1 == header_rows {
-            out.push_str(&line("├", "┼", "┤"));
+            out.push_str(&rule_line());
         }
     }
-    out.push_str(&line("└", "┴", "┘"));
+    out.push_str(&rule_line());
     out
 }
 
@@ -820,17 +814,19 @@ mod tests {
         assert!(out.contains("☑ done"));
         assert!(out.contains("1. first"));
         assert!(out.contains("╭─ rust"));
-        assert!(out.contains("│ fn main() {}"));
+        assert!(out.contains("      fn main() {}"));
         assert!(out.contains("╰─"));
+        assert!(!out.contains('│'));
         assert!(out.contains("after code end"));
     }
 
     #[test]
     fn tables() {
         let out = render(&["| a | bb |\n|---|---|\n| 1 | 2 |\n\ntext"]);
-        assert!(out.contains("┌"));
-        assert!(out.contains("│ a │ bb │"));
-        assert!(out.contains("├"));
+        assert!(out.contains("a   bb"));
+        assert!(out.contains("1   2"));
+        assert!(out.contains('─'));
+        assert!(!out.contains('│'));
         assert!(out.contains("text"));
     }
 
@@ -855,7 +851,7 @@ mod tests {
     }
 
     #[test]
-    fn reasoning_uses_dotted_gutter() {
+    fn reasoning_uses_clean_margin() {
         theme::init(true);
         let mut md = Markdown::reasoning(60);
         let mut s = String::new();
@@ -863,9 +859,19 @@ mod tests {
             s.push_str(&md.push(c));
         }
         s.push_str(&md.finish());
-        assert!(s.contains("  ┊ Plan"), "{s}");
-        assert!(s.contains("  ┊ • check a and b"), "{s}");
-        assert!(s.lines().all(|l| l.is_empty() || l.starts_with("  ┊ ")));
+        assert!(s.contains("    Plan"), "{s}");
+        assert!(s.contains("    • check a and b"), "{s}");
+        assert!(s.lines().all(|l| l.is_empty() || l.starts_with("    ")));
+        assert!(!s.contains('┊'));
+    }
+
+    #[test]
+    fn transcript_has_no_vertical_bars() {
+        let out = render(&["> quoted line\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\ncode\n```\n"]);
+        for glyph in ['│', '┃', '▏', '▌', '┊'] {
+            assert!(!out.contains(glyph), "found {glyph}: {out}");
+        }
+        assert!(out.contains("» quoted line"));
     }
 
     #[test]

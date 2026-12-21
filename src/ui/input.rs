@@ -1,7 +1,7 @@
 //! Line editor: history, multi-line input, bracketed paste, word motions and a
 //! slash-command menu with ghost-text completion.
 
-use super::theme::{self, ACCENT, DIM, FAINT, MUTED};
+use super::theme::{self, ACCENT, DIM, MUTED};
 use crossterm::event::{
     self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind,
     KeyModifiers,
@@ -361,11 +361,7 @@ impl Editor {
         let text: String = st.buf.iter().collect();
         let lines: Vec<&str> = text.split('\n').collect();
         let (cl, cc) = cursor_line_col(st);
-        let cont = format!(
-            "{}{} ",
-            " ".repeat(pw.saturating_sub(2)),
-            theme::paint("▏", FAINT)
-        );
+        let cont = " ".repeat(pw);
 
         let menu = if final_ { Vec::new() } else { self.matches(st) };
         let sel = st.sel.min(menu.len().saturating_sub(1));

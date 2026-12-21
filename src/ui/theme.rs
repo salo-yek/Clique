@@ -22,7 +22,7 @@ pub const ERR: Rgb = Rgb(217, 115, 106); // brick
 pub const INFO: Rgb = Rgb(127, 163, 201); // slate
 pub const CODE: Rgb = Rgb(214, 209, 196);
 pub const INLINE_CODE: Rgb = Rgb(224, 183, 126);
-pub const THINK_LINE: Rgb = Rgb(156, 114, 76); // muted copper for reasoning gutters
+pub const THINK_LINE: Rgb = Rgb(156, 114, 76); // muted copper for reasoning accents
 pub const THINK_TEXT: Rgb = Rgb(143, 137, 125); // quiet ink for reasoning
 
 /// 0 = none, 1 = 256 colours, 2 = truecolor

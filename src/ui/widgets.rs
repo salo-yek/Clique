@@ -42,13 +42,13 @@ pub fn section(title: &str) {
 
 // ── visual language ─────────────────────────────────────────────────────────
 //
-// A quiet editorial look: a copper marker (▸) introduces a block, a hairline rail
-// (▏) runs down the body of a reply, and double/single rules separate sections.
-// Nothing is coloured with a gradient — each role owns exactly one colour:
-// you = sage, assistant = copper/ink, thinking = quiet copper.
+// A quiet editorial look: a marker (▸) introduces a block, content sits on a
+// clean four-space margin with no vertical bars, and double/single rules separate
+// sections. Nothing is coloured with a gradient — each role owns exactly one
+// colour: you = sage, assistant = copper/ink, thinking = quiet copper.
 
-pub fn rail() -> String {
-    format!("  {} ", theme::paint("▏", FAINT))
+fn indent() -> String {
+    "    ".to_string()
 }
 
 pub fn head() -> String {
@@ -56,7 +56,7 @@ pub fn head() -> String {
 }
 
 fn user_head() -> String {
-    format!("  {} ", theme::paint("▌", ACCENT2))
+    format!("  {} ", theme::paint("▸", ACCENT2))
 }
 
 pub fn rule_w() -> usize {
@@ -197,12 +197,11 @@ pub fn user_message(text: &str) {
     } else {
         line(&label);
     }
-    let bar = theme::paint("▌", ACCENT2);
     for l in wrap_plain(text, width) {
         if l.is_empty() {
-            line(&format!("  {bar}"));
+            line("");
         } else {
-            line(&format!("  {bar} {}", theme::paint(&l, TEXT)));
+            line(&format!("    {}", theme::paint(&l, TEXT)));
         }
     }
 }
@@ -259,7 +258,7 @@ fn words_phrase(chars: usize) -> String {
 pub fn thought_summary(secs: f32, chars: usize) {
     line(&format!(
         "{}{} {}",
-        rail(),
+        indent(),
         theme::paint("✻", ACCENT),
         theme::paint_italic(
             &format!("thought for {secs:.1}s · {}", words_phrase(chars)),
@@ -295,7 +294,7 @@ pub fn tool_start(name: &str, cat: crate::tools::Category, desc: &str) {
     let d = theme::truncate(desc, width.saturating_sub(name.len() + 12).max(10));
     line(&format!(
         "{}{} {} {}",
-        rail(),
+        indent(),
         theme::paint("◆", c),
         theme::paint_bold(name, c),
         theme::paint(&d, MUTED)
@@ -322,7 +321,7 @@ pub fn tool_end(ok_: bool, summary: &str, ms: u128) {
     };
     line(&format!(
         "{}  {} {mark} {body} {}",
-        rail(),
+        indent(),
         theme::paint("└", FAINT),
         theme::paint(&t, FAINT)
     ));
@@ -336,12 +335,7 @@ pub fn shell_line(text: &str, is_err: bool) {
     } else {
         DIM
     };
-    line(&format!(
-        "{}  {} {}",
-        rail(),
-        theme::paint("│", FAINT),
-        theme::paint(&t, c)
-    ));
+    line(&format!("        {}", theme::paint(&t, c)));
 }
 
 pub fn footer(model: &str, input: u64, output: u64, secs: f32, gen_secs: f32) {
@@ -376,33 +370,31 @@ pub struct PermissionView<'a> {
 pub fn permission(v: &PermissionView) -> Option<char> {
     let c = theme::category_color(v.category);
     let width = super::term_width().saturating_sub(4).clamp(24, 96);
-    let bar = theme::paint("│", FAINT);
     let tail = width.saturating_sub(12);
-    let title = format!(
-        "{} {} {}",
-        theme::paint("╭─", FAINT),
+    line("");
+    line(&format!(
+        "  {} {} {}",
+        theme::paint("▸", WARN),
         theme::paint_bold("allow?", WARN),
         rule(tail)
-    );
-    line("");
-    line(&format!("  {title}"));
+    ));
     line(&format!(
-        "  {bar} {} {}",
+        "    {} {}",
         theme::paint_bold(v.tool, c),
         theme::paint(&format!("· {}", v.category.name()), DIM)
     ));
     for l in v.what.lines().take(6) {
         line(&format!(
-            "  {bar}   {}",
+            "    {}",
             theme::truncate(l, width.saturating_sub(8))
         ));
     }
     for d in &v.detail {
-        line(&format!("  {bar}   {d}"));
+        line(&format!("    {d}"));
     }
     if v.outside_cwd {
         line(&format!(
-            "  {bar}   {} {}",
+            "    {} {}",
             theme::paint("!", WARN),
             theme::paint("outside the working directory", WARN)
         ));
@@ -423,8 +415,8 @@ pub fn permission(v: &PermissionView) -> Option<char> {
         key("esc", "stop", DIM),
     ]
     .join(&theme::paint("  ", FAINT));
-    emit(&format!("  {} {keys} ", theme::paint("╰─", FAINT)));
-    let keys_w = 6 + theme::visible_width(&keys);
+    emit(&format!("    {keys} "));
+    let keys_w = 4 + theme::visible_width(&keys);
     let choice = super::input::read_choice(&['y', 's', 'a', 'n', 'N', '\n']);
     let (mark, label, col) = match choice {
         Some('s') => ("✓", "allowed for this session", OK),
@@ -441,8 +433,7 @@ pub fn permission(v: &PermissionView) -> Option<char> {
         emit("\n");
     }
     line(&format!(
-        "  {} {} {}",
-        theme::paint("╰─", FAINT),
+        "    {} {}",
         theme::paint(mark, col),
         theme::paint(label, DIM)
     ));
