@@ -5,6 +5,7 @@
 mod agent;
 mod app;
 mod config;
+mod install;
 mod message;
 mod permissions;
 mod providers;
@@ -50,9 +51,58 @@ struct Cli {
     /// List available models and exit.
     #[arg(long)]
     list_models: bool,
+    /// Create a double-click launcher (desktop shortcut + app menu entry) and exit.
+    #[arg(long)]
+    install_desktop: bool,
+    /// Remove the double-click launcher and exit.
+    #[arg(long)]
+    remove_desktop: bool,
+    /// Link the clique binary into ~/.local/bin and add it to your shell PATH, then exit.
+    #[arg(long)]
+    add_path: bool,
+    /// Remove the clique binary link and its PATH entry, then exit.
+    #[arg(long)]
+    remove_path: bool,
     /// Disable colours.
     #[arg(long)]
     no_color: bool,
+}
+
+type ActionResult = Result<Vec<String>, String>;
+type SystemAction = fn() -> ActionResult;
+
+fn system_action(cli: &Cli) -> Option<ExitCode> {
+    let actions: [(bool, SystemAction); 4] = [
+        (cli.add_path, install::path_add),
+        (cli.remove_path, install::path_remove),
+        (cli.install_desktop, install::desktop_add),
+        (cli.remove_desktop, install::desktop_remove),
+    ];
+    if !actions.iter().any(|(on, _)| *on) {
+        return None;
+    }
+    let mut ok = true;
+    for (on, run) in actions {
+        if !on {
+            continue;
+        }
+        match run() {
+            Ok(lines) => {
+                for line in lines {
+                    println!("  {line}");
+                }
+            }
+            Err(e) => {
+                eprintln!("  clique: {e}");
+                ok = false;
+            }
+        }
+    }
+    Some(if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
 /// Read piped stdin. When a prompt was also given, stdin is optional context: if no data
@@ -121,6 +171,10 @@ async fn main() -> ExitCode {
     ui::theme::init(cli.no_color);
     ui::install_panic_hook();
     widgets::init_inquire();
+
+    if let Some(code) = system_action(&cli) {
+        return code;
+    }
 
     let mut cfg = Config::load();
     if let Some(u) = &cli.ollama_url {

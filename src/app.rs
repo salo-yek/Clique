@@ -1,6 +1,7 @@
 //! Application state and slash commands.
 
 use crate::config::{Config, Mode, ThinkMode};
+use crate::install::{self, LinkState};
 use crate::message::{Image, Message, Role};
 use crate::permissions::{Perm, Permissions};
 use crate::providers::{self, catalog, Registry, Status};
@@ -15,7 +16,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Instant;
 
-pub static COMMANDS: [Command; 24] = [
+pub static COMMANDS: [Command; 26] = [
     Command {
         name: "/help",
         args: "",
@@ -112,6 +113,16 @@ pub static COMMANDS: [Command; 24] = [
         desc: "change the working directory",
     },
     Command {
+        name: "/path",
+        args: "[status|add|remove]",
+        desc: "manage the clique command on your PATH",
+    },
+    Command {
+        name: "/desktop",
+        args: "[status|install|remove]",
+        desc: "double-click launcher on your desktop / app menu",
+    },
+    Command {
         name: "/stats",
         args: "",
         desc: "token usage for this session",
@@ -174,6 +185,21 @@ pub enum Flow {
     Continue,
     Turn,
     Quit,
+}
+
+fn report_action(result: Result<Vec<String>, String>) {
+    match result {
+        Ok(lines) => {
+            let mut it = lines.into_iter();
+            if let Some(first) = it.next() {
+                widgets::ok(&first);
+            }
+            for rest in it {
+                widgets::hint(&rest);
+            }
+        }
+        Err(e) => widgets::error(&e),
+    }
 }
 
 impl App {
@@ -341,39 +367,32 @@ impl App {
 
     pub fn welcome(&self) {
         widgets::banner();
-        let mut online = Vec::new();
-        let mut missing = Vec::new();
         for p in &self.reg.providers {
             match &p.status {
-                Status::Online(n) => online.push(format!(
-                    "{} {} {}",
+                Status::Online(n) => line(&format!(
+                    "  {} {}  {}",
                     theme::paint("●", OK),
                     theme::paint(&p.spec.name, TEXT),
-                    theme::paint(&format!("{n}"), DIM)
+                    theme::paint(&format!("{n} models"), DIM)
                 )),
-                Status::Offline(why) if !p.spec.local || p.spec.id == "ollama" => {
-                    online.push(format!(
-                        "{} {} {}",
-                        theme::paint("●", ERR),
-                        theme::paint(&p.spec.name, TEXT),
-                        theme::paint(why, DIM)
-                    ))
-                }
-                Status::NoKey => missing.push(p.spec.id.clone()),
-                _ => {}
+                Status::Offline(why) if !p.spec.local || p.spec.id == "ollama" => line(&format!(
+                    "  {} {}  {}",
+                    theme::paint("●", ERR),
+                    theme::paint(&p.spec.name, TEXT),
+                    theme::paint(why, DIM)
+                )),
+                Status::Offline(_) => {}
+                Status::NoKey => line(&format!(
+                    "  {} {}  {}",
+                    theme::paint("○", FAINT),
+                    theme::paint(&p.spec.name, DIM),
+                    theme::paint("no key — /key to connect", DIM)
+                )),
+                Status::Unchecked => {}
             }
         }
-        if !online.is_empty() {
-            line(&format!("  {}", online.join("   ")));
-        }
-        if !missing.is_empty() {
-            line(&format!(
-                "  {} {}",
-                theme::paint(&format!("○ {}", missing.join(" · ")), FAINT),
-                theme::paint("— /key to connect", DIM)
-            ));
-        }
         line("");
+        line(&format!("  {}", widgets::rule(widgets::rule_w())));
         match &self.model {
             Some((p, m)) => {
                 let info = self.reg.model(p, m);
@@ -420,6 +439,8 @@ impl App {
             "folder",
             &theme::paint(&tools::pretty_path(&self.cwd), MUTED),
         );
+        line("");
+        line(&format!("  {}", widgets::rule(widgets::rule_w())));
         line("");
         line(&format!(
             "  {}",
@@ -516,7 +537,7 @@ impl App {
                 self.history.clear();
                 self.pending_images.clear();
                 self.stats = Stats::default();
-                crate::ui::emit("\x1b[2J\x1b[H");
+                crate::ui::emit("\x1b[2J\x1b[3J\x1b[H");
                 self.welcome();
                 widgets::ok("new conversation (previous one saved as 'last')");
             }
@@ -603,6 +624,8 @@ impl App {
                     }
                 }
             }
+            "/path" => self.cmd_path(arg),
+            "/desktop" | "/launcher" => self.cmd_desktop(arg),
             "/stats" | "/usage" => {
                 widgets::kv(
                     "tokens",
@@ -1060,6 +1083,67 @@ impl App {
                 tools::display_path(&self.cwd, &path)
             )),
             Err(e) => widgets::error(&e.to_string()),
+        }
+    }
+
+    fn cmd_path(&mut self, arg: &str) {
+        match arg {
+            "" | "status" => match install::path_status() {
+                Ok(s) => {
+                    widgets::section("PATH");
+                    widgets::kv("binary", &s.exe.display().to_string());
+                    let link = match s.link_state {
+                        LinkState::Ours => {
+                            format!("{} → {}", s.link.display(), s.exe.display())
+                        }
+                        LinkState::Other => format!("{}  (exists, not ours)", s.link.display()),
+                        LinkState::Missing => "not installed".to_string(),
+                    };
+                    widgets::kv("link", &link);
+                    let state = if s.on_path {
+                        theme::paint("on PATH", OK)
+                    } else {
+                        theme::paint("not on PATH — /path add", WARN)
+                    };
+                    widgets::kv("status", &state);
+                    if let Some(rc) = &s.rc_file {
+                        let entry = if s.rc_configured {
+                            theme::paint("PATH entry added", OK)
+                        } else {
+                            theme::paint("no PATH entry", DIM)
+                        };
+                        widgets::kv("shell", &format!("{}  {entry}", rc.display()));
+                    }
+                    widgets::hint("/path add · /path remove · /path status");
+                }
+                Err(e) => widgets::error(&e),
+            },
+            "add" | "enable" | "install" => report_action(install::path_add()),
+            "remove" | "disable" | "uninstall" | "rm" => report_action(install::path_remove()),
+            _ => widgets::error("usage: /path [status|add|remove]"),
+        }
+    }
+
+    fn cmd_desktop(&mut self, arg: &str) {
+        match arg {
+            "" | "status" => match install::desktop_status() {
+                Ok(entries) => {
+                    widgets::section("Desktop launcher");
+                    for (path, exists) in entries {
+                        let state = if exists {
+                            theme::paint("installed", OK)
+                        } else {
+                            theme::paint("not installed", DIM)
+                        };
+                        widgets::kv("launcher", &format!("{}  {state}", path.display()));
+                    }
+                    widgets::hint("/desktop install · /desktop remove · /desktop status");
+                }
+                Err(e) => widgets::error(&e),
+            },
+            "install" | "add" | "enable" => report_action(install::desktop_add()),
+            "remove" | "uninstall" | "delete" | "rm" => report_action(install::desktop_remove()),
+            _ => widgets::error("usage: /desktop [status|install|remove]"),
         }
     }
 

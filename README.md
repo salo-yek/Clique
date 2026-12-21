@@ -28,6 +28,7 @@ Clique is a single binary that turns your terminal into a chat and agent workspa
 - **Vision** — attach screenshots with `/image`, or let the agent open images with `view_image`.
 - **A real line editor** — history, multi-line input, bracketed paste, word motions, and a slash-command menu with ghost-text completion.
 - **Sessions** — conversations autosave; `clique -c` resumes, `/save` and `/load` keep named ones, `/export` writes Markdown.
+- **Desktop & PATH integration** — `clique --install-desktop` (or `/desktop install`) adds a double-click launcher and app-menu entry; `/path add` links the binary into `~/.local/bin` and updates your shell PATH, and `/path remove` undoes it.
 - **Scriptable** — `git diff | clique "write a commit message"` prints plain text when piped.
 - **Small and fast** — one self-contained Rust binary, no runtime to install.
 
@@ -90,7 +91,28 @@ clique -m mistral-5-nano "summarise this" < notes.md
 clique --agent "add a --version flag to src/cli.rs"   # tools that need approval are declined
 clique --list-models
 clique -c                                              # resume the last conversation
+
+clique --install-desktop    # double-click launcher (desktop shortcut + app menu)
+clique --add-path           # link into ~/.local/bin and add it to your shell PATH
+clique --remove-path        # remove the link and PATH entry
 ```
+
+### Double-click launcher and PATH
+
+`clique --install-desktop` (or `/desktop install` inside the app) creates a launcher that opens Clique in a terminal:
+
+- **Linux** — `clique.desktop` in your app menu and on your Desktop, with a custom icon
+- **macOS** — `Clique.command` on your Desktop
+- **Windows** — `Clique.cmd` on your Desktop
+
+On Linux, if your file manager asks whether to trust the shortcut, choose **Allow Launching** / **Trust and Launch**. Remove it with `--remove-desktop` or `/desktop remove`.
+
+`clique --add-path` (or `/path add`) symlinks `~/.local/bin/clique` to the running binary, adds `~/.local/bin` to your shell rc if needed (`.bashrc`, `.zshrc`, fish's `config.fish`, or `.profile`), and prints the command to reload. `/path status` shows what is installed; `/path remove` (or `--remove-path`) removes the symlink and the managed rc block.
+
+| Flag | Does |
+|---|---|
+| `--install-desktop` · `--remove-desktop` | Create or remove the double-click launcher |
+| `--add-path` · `--remove-path` | Add or remove `clique` on your PATH (same as `/path add` · `/path remove`) |
 
 ## Screenshots
 
@@ -125,6 +147,8 @@ clique -c                                              # resume the last convers
 | `/yolo` | Auto-approve every tool call until you exit — use with care |
 | `/system [text\|reset]` | Extra instructions added to every conversation |
 | `/temp [0-2\|default]` · `/cd <dir>` · `/stats` · `/config` · `/copy` | Temperature · working folder · token usage · settings · copy last answer |
+| `/path [status\|add\|remove]` | Put `clique` on your PATH (symlink in `~/.local/bin` + shell rc) or remove it |
+| `/desktop [status\|install\|remove]` | Create or remove the double-click launcher and app-menu entry |
 
 ### Keys
 
@@ -218,7 +242,7 @@ Clique 2.0 is a full rewrite from C# to Rust with a new interface. Along the way
 - `> /dev/null` was blocked as dangerous, and a debug line printed on every permission check.
 - Requests timed out after 60 s even while a model was still answering.
 
-Providers are now **OpenRouter and Ollama only**: Mistral and DeepSeek models are reached through OpenRouter. `/path` was dropped because `cargo install` and the release archives handle `PATH` the usual way.
+Providers are now **OpenRouter and Ollama only**: Mistral and DeepSeek models are reached through OpenRouter. `/path` returns as a cross-platform command that links the binary, updates your shell PATH and can remove itself again (`--add-path` / `--remove-path`), and `/desktop` / `--install-desktop` adds a double-click launcher.
 
 ## Development
 

@@ -37,20 +37,46 @@ pub fn section(title: &str) {
     line(&format!("  {}", theme::paint_bold(title, ACCENT)));
 }
 
-const LOGO: [&str; 2] = ["█▀▀ █   █ █▀█ █ █ █▀▀", "█▄▄ █▄▄ █ ▀▀█ █▄█ ██▄"];
+// ── visual language ─────────────────────────────────────────────────────────
+//
+// A quiet editorial look: a solid rail (▌) introduces a block, a hairline rail
+// (▏) runs down the body of a reply, and double/single rules separate sections.
+// Nothing is coloured with a gradient — each role owns exactly one colour.
+
+pub fn rail() -> String {
+    format!("  {} ", theme::paint("▏", FAINT))
+}
+
+pub fn head() -> String {
+    format!("  {} ", theme::paint("▌", ACCENT))
+}
+
+pub fn rule_w() -> usize {
+    super::term_width().saturating_sub(4).clamp(16, 96)
+}
+
+pub fn rule(n: usize) -> String {
+    theme::paint(&"─".repeat(n), FAINT)
+}
+
+fn heavy_rule(n: usize) -> String {
+    theme::paint(&"═".repeat(n), FAINT)
+}
 
 pub fn banner() {
     line("");
-    line(&format!("  {}", theme::gradient(LOGO[0])));
     line(&format!(
-        "  {}   {}",
-        theme::gradient(LOGO[1]),
+        "{}{}  {}",
+        head(),
+        theme::paint_bold("c l i q u e", ACCENT),
         theme::paint(concat!("v", env!("CARGO_PKG_VERSION")), DIM)
     ));
     line(&format!(
-        "  {}",
+        "{}{}",
+        head(),
         theme::paint("AI gateway for local & cloud models", MUTED)
     ));
+    line(&format!("  {}", heavy_rule(rule_w())));
     line("");
 }
 
@@ -104,16 +130,12 @@ pub fn prompt(agent: bool) -> (String, usize) {
     (format!("{} ", theme::paint_bold("❯", c)), 2)
 }
 
-/// Dim context line shown above each prompt.
+/// Dim context line shown above each prompt, separated from the turn above by a rule.
 pub fn status_line(mode: &str, model: &str, cwd: &str, tokens: u64, images: usize, yolo: bool) {
-    let sep = theme::paint("  ", FAINT);
+    let sep = theme::paint("   ", FAINT);
     let mode_c: Rgb = if mode == "agent" { ACCENT } else { ACCENT2 };
     let mut parts = vec![
-        format!(
-            "{}{}",
-            theme::paint("◆ ", mode_c),
-            theme::paint(mode, mode_c)
-        ),
+        theme::paint(mode, mode_c),
         theme::paint(model, MUTED),
         theme::paint(cwd, DIM),
     ];
@@ -130,14 +152,22 @@ pub fn status_line(mode: &str, model: &str, cwd: &str, tokens: u64, images: usiz
         parts.push(theme::paint("auto-approve", ERR));
     }
     line("");
-    line(&format!("  {}", parts.join(&sep)));
+    line(&format!("  {}", rule(rule_w())));
+    line(&format!("{}{}", head(), parts.join(&sep)));
 }
 
 pub fn assistant_header(label: &str) {
     line("");
+    let label_w = label.chars().count();
+    let avail = super::term_width().saturating_sub(4 + label_w + 3);
+    let tail = if avail >= 8 {
+        format!(" {}", rule(avail.min(80)))
+    } else {
+        String::new()
+    };
     line(&format!(
-        "  {} {}",
-        theme::paint("◆", ACCENT),
+        "{}{}{tail}",
+        head(),
         theme::paint_bold(label, TEXT)
     ));
 }
@@ -145,7 +175,8 @@ pub fn assistant_header(label: &str) {
 pub fn thought_summary(secs: f32, chars: usize) {
     let words = (chars / 5).max(1);
     line(&format!(
-        "  {} {}",
+        "{}{} {}",
+        rail(),
         theme::paint("✻", ACCENT),
         theme::paint(
             &format!(
@@ -160,10 +191,11 @@ pub fn thought_summary(secs: f32, chars: usize) {
 pub fn tool_start(name: &str, cat: crate::tools::Category, desc: &str) {
     let c = theme::category_color(cat);
     let width = super::term_width();
-    let d = theme::truncate(desc, width.saturating_sub(name.len() + 8).max(10));
+    let d = theme::truncate(desc, width.saturating_sub(name.len() + 12).max(10));
     line(&format!(
-        "  {} {} {}",
-        theme::paint("●", c),
+        "{}{} {} {}",
+        rail(),
+        theme::paint("◆", c),
         theme::paint_bold(name, c),
         theme::paint(&d, MUTED)
     ));
@@ -181,14 +213,15 @@ pub fn tool_end(ok_: bool, summary: &str, ms: u128) {
         format!("{ms}ms")
     };
     let width = super::term_width();
-    let s = theme::truncate(summary, width.saturating_sub(14).max(10));
+    let s = theme::truncate(summary, width.saturating_sub(18).max(10));
     let body = if ok_ {
         theme::paint(&s, MUTED)
     } else {
         theme::paint(&s, ERR)
     };
     line(&format!(
-        "    {} {mark} {body} {}",
+        "{}  {} {mark} {body} {}",
+        rail(),
         theme::paint("└", FAINT),
         theme::paint(&t, FAINT)
     ));
@@ -196,14 +229,15 @@ pub fn tool_end(ok_: bool, summary: &str, ms: u128) {
 
 pub fn shell_line(text: &str, is_err: bool) {
     let width = super::term_width();
-    let t = theme::truncate(text, width.saturating_sub(8).max(10));
+    let t = theme::truncate(text, width.saturating_sub(12).max(10));
     let c = if is_err {
         theme::Rgb(203, 120, 120)
     } else {
         DIM
     };
     line(&format!(
-        "    {} {}",
+        "{}  {} {}",
+        rail(),
         theme::paint("│", FAINT),
         theme::paint(&t, c)
     ));
@@ -220,9 +254,10 @@ pub fn footer(model: &str, input: u64, output: u64, secs: f32, gen_secs: f32) {
     }
     parts.push(format!("{secs:.1}s"));
     line("");
+    line(&format!("  {}", rule(rule_w())));
     line(&format!(
         "  {} {}",
-        theme::paint("──", FAINT),
+        theme::paint("·", FAINT),
         theme::paint(&parts.join(" · "), DIM)
     ));
 }
@@ -239,12 +274,14 @@ pub struct PermissionView<'a> {
 /// Returns 'y' once, 's' session, 'a' always, 'n' deny, 'N' never, None = stop the turn.
 pub fn permission(v: &PermissionView) -> Option<char> {
     let c = theme::category_color(v.category);
-    let width = super::term_width().min(100);
+    let width = super::term_width().saturating_sub(4).clamp(24, 96);
     let bar = theme::paint("│", FAINT);
+    let tail = width.saturating_sub(12);
     let title = format!(
-        "{} {}",
+        "{} {} {}",
         theme::paint("╭─", FAINT),
-        theme::paint_bold("allow?", WARN)
+        theme::paint_bold("allow?", WARN),
+        rule(tail)
     );
     line("");
     line(&format!("  {title}"));
@@ -286,7 +323,28 @@ pub fn permission(v: &PermissionView) -> Option<char> {
     ]
     .join(&theme::paint("  ", FAINT));
     emit(&format!("  {} {keys} ", theme::paint("╰─", FAINT)));
+    let keys_w = 6 + theme::visible_width(&keys);
     let choice = super::input::read_choice(&['y', 's', 'a', 'n', 'N', '\n']);
+    let (mark, label, col) = match choice {
+        Some('s') => ("✓", "allowed for this session", OK),
+        Some('a') => ("✓", "always allowed", OK),
+        Some('n') => ("✗", "declined", ERR),
+        Some('N') => ("✗", "never allowed", ERR),
+        Some(_) => ("✓", "approved", OK),
+        None => ("·", "stopped", DIM),
+    };
+    // Erase the key hints when they fit on one row; narrow terminals keep them.
+    if keys_w <= super::term_width() {
+        emit("\r\x1b[2K");
+    } else {
+        emit("\n");
+    }
+    line(&format!(
+        "  {} {} {}",
+        theme::paint("╰─", FAINT),
+        theme::paint(mark, col),
+        theme::paint(label, DIM)
+    ));
     line("");
     choice.map(|c| if c == '\n' { 'y' } else { c })
 }
@@ -341,7 +399,7 @@ pub fn init_inquire() {
     };
     let mut rc = RenderConfig::default_colored();
     if theme::enabled() {
-        rc.prompt_prefix = Styled::new("◆").with_fg(rgb(ACCENT));
+        rc.prompt_prefix = Styled::new("▌").with_fg(rgb(ACCENT));
         rc.answered_prompt_prefix = Styled::new("✓").with_fg(rgb(OK));
         rc.highlighted_option_prefix = Styled::new("❯").with_fg(rgb(ACCENT));
         rc.scroll_up_prefix = Styled::new("↑").with_fg(rgb(DIM));

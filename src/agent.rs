@@ -211,6 +211,7 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
                                         started.elapsed().as_secs_f32(),
                                         reasoning_chars,
                                     );
+                                    emit("\n");
                                 }
                             }
                         }
@@ -315,7 +316,7 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
         }
 
         // ── tools ─────────────────────────────────────────────────────────
-        if text_started && !plain {
+        if !plain {
             emit("\n");
         }
         let mut images = Vec::new();

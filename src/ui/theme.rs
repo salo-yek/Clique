@@ -8,22 +8,20 @@ use std::sync::atomic::{AtomicU8, Ordering};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
-// "Nocturne" palette.
-pub const ACCENT: Rgb = Rgb(167, 139, 250); // violet
-pub const ACCENT2: Rgb = Rgb(45, 212, 191); // teal
-pub const PINK: Rgb = Rgb(244, 114, 182);
-pub const TEXT: Rgb = Rgb(226, 232, 240);
-pub const MUTED: Rgb = Rgb(148, 163, 184);
-pub const DIM: Rgb = Rgb(100, 116, 139);
-pub const FAINT: Rgb = Rgb(71, 85, 105);
-pub const OK: Rgb = Rgb(52, 211, 153);
-pub const WARN: Rgb = Rgb(251, 191, 36);
-pub const ERR: Rgb = Rgb(248, 113, 113);
-pub const INFO: Rgb = Rgb(96, 165, 250);
-pub const CODE: Rgb = Rgb(203, 213, 225);
-pub const INLINE_CODE: Rgb = Rgb(125, 211, 252);
-
-pub const GRADIENT: [Rgb; 3] = [Rgb(196, 181, 253), Rgb(139, 92, 246), Rgb(45, 212, 191)];
+// "Ledger" palette — warm ink, copper and sage. One accent per role, no gradients.
+pub const ACCENT: Rgb = Rgb(217, 142, 74); // copper
+pub const ACCENT2: Rgb = Rgb(111, 174, 158); // sage
+pub const PINK: Rgb = Rgb(201, 122, 133); // rose
+pub const TEXT: Rgb = Rgb(228, 224, 214); // bone
+pub const MUTED: Rgb = Rgb(168, 162, 150);
+pub const DIM: Rgb = Rgb(124, 119, 109);
+pub const FAINT: Rgb = Rgb(87, 83, 75);
+pub const OK: Rgb = Rgb(143, 191, 127); // moss
+pub const WARN: Rgb = Rgb(217, 180, 90); // ochre
+pub const ERR: Rgb = Rgb(217, 115, 106); // brick
+pub const INFO: Rgb = Rgb(127, 163, 201); // slate
+pub const CODE: Rgb = Rgb(214, 209, 196);
+pub const INLINE_CODE: Rgb = Rgb(224, 183, 126);
 
 /// 0 = none, 1 = 256 colours, 2 = truecolor
 static LEVEL: AtomicU8 = AtomicU8::new(2);
@@ -127,37 +125,6 @@ pub fn paint_bold(text: &str, c: Rgb) -> String {
     format!("{}{}{text}{}", bold(), fg(c), reset())
 }
 
-fn lerp(a: Rgb, b: Rgb, t: f32) -> Rgb {
-    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
-    Rgb(m(a.0, b.0), m(a.1, b.1), m(a.2, b.2))
-}
-
-pub fn gradient_at(t: f32) -> Rgb {
-    let t = t.clamp(0.0, 1.0);
-    let seg = (GRADIENT.len() - 1) as f32;
-    let i = ((t * seg).floor() as usize).min(GRADIENT.len() - 2);
-    lerp(GRADIENT[i], GRADIENT[i + 1], t * seg - i as f32)
-}
-
-/// Colour each visible character along the brand gradient.
-pub fn gradient(text: &str) -> String {
-    if !enabled() {
-        return text.to_string();
-    }
-    let n = text.chars().count().max(2) - 1;
-    let mut out = String::new();
-    for (i, ch) in text.chars().enumerate() {
-        if ch == ' ' {
-            out.push(' ');
-        } else {
-            out.push_str(&fg(gradient_at(i as f32 / n as f32)));
-            out.push(ch);
-        }
-    }
-    out.push_str(reset());
-    out
-}
-
 pub fn category_color(cat: crate::tools::Category) -> Rgb {
     use crate::tools::Category::*;
     match cat {
@@ -172,7 +139,6 @@ pub fn category_color(cat: crate::tools::Category) -> Rgb {
 }
 
 /// Visible width of a string that may contain ANSI escapes.
-#[cfg(test)]
 pub fn visible_width(s: &str) -> usize {
     use unicode_width::UnicodeWidthChar;
     let mut w = 0;
