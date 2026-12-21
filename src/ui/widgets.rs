@@ -1,0 +1,443 @@
+//! Reusable pieces of the interface: banner, status line, tool cards, permission prompt,
+//! pickers and small message helpers.
+
+use super::theme::{self, Rgb, ACCENT, ACCENT2, DIM, ERR, FAINT, MUTED, OK, TEXT, WARN};
+use super::{emit, line};
+use crate::providers::{Caps, ModelInfo};
+
+pub fn ok(msg: &str) {
+    line(&format!("  {} {}", theme::paint("✓", OK), msg));
+}
+pub fn info(msg: &str) {
+    line(&format!(
+        "  {} {}",
+        theme::paint("•", ACCENT),
+        theme::paint(msg, MUTED)
+    ));
+}
+pub fn warn(msg: &str) {
+    line(&format!("  {} {}", theme::paint("!", WARN), msg));
+}
+pub fn error(msg: &str) {
+    line(&format!("  {} {}", theme::paint("✗", ERR), msg));
+}
+pub fn hint(msg: &str) {
+    line(&format!("    {}", theme::paint(msg, DIM)));
+}
+
+pub fn kv(key: &str, value: &str) {
+    line(&format!(
+        "  {}  {value}",
+        theme::paint(&format!("{key:<8}"), DIM)
+    ));
+}
+
+pub fn section(title: &str) {
+    line("");
+    line(&format!("  {}", theme::paint_bold(title, ACCENT)));
+}
+
+const LOGO: [&str; 2] = ["█▀▀ █   █ █▀█ █ █ █▀▀", "█▄▄ █▄▄ █ ▀▀█ █▄█ ██▄"];
+
+pub fn banner() {
+    line("");
+    line(&format!("  {}", theme::gradient(LOGO[0])));
+    line(&format!(
+        "  {}   {}",
+        theme::gradient(LOGO[1]),
+        theme::paint(concat!("v", env!("CARGO_PKG_VERSION")), DIM)
+    ));
+    line(&format!(
+        "  {}",
+        theme::paint("AI gateway for local & cloud models", MUTED)
+    ));
+    line("");
+}
+
+pub fn badges(c: &Caps) -> String {
+    let mut v = Vec::new();
+    if c.tools == Some(true) {
+        v.push(theme::paint("tools", ACCENT2));
+    }
+    if c.vision == Some(true) {
+        v.push(theme::paint("vision", theme::INFO));
+    }
+    if c.thinking == Some(true) {
+        v.push(theme::paint("think", ACCENT));
+    }
+    if let Some(ctx) = c.context {
+        v.push(theme::paint(&fmt_ctx(ctx), DIM));
+    }
+    v.join(&theme::paint(" · ", FAINT))
+}
+
+pub fn fmt_ctx(n: u64) -> String {
+    if n >= 1_000_000 {
+        let m = n as f64 / 1e6;
+        if (m.fract()).abs() < 0.05 {
+            format!("{}M ctx", m.round() as u64)
+        } else {
+            format!("{m:.1}M ctx")
+        }
+    } else if n >= 1000 {
+        format!("{}k ctx", n / 1000)
+    } else {
+        format!("{n} ctx")
+    }
+}
+
+pub fn fmt_tokens(n: u64) -> String {
+    if n >= 1_000_000 {
+        format!("{:.1}M", n as f64 / 1e6)
+    } else if n >= 10_000 {
+        format!("{}k", n / 1000)
+    } else if n >= 1000 {
+        format!("{:.1}k", n as f64 / 1000.0)
+    } else {
+        n.to_string()
+    }
+}
+
+/// The prompt itself: returns (styled, visible width).
+pub fn prompt(agent: bool) -> (String, usize) {
+    let c = if agent { ACCENT } else { ACCENT2 };
+    (format!("{} ", theme::paint_bold("❯", c)), 2)
+}
+
+/// Dim context line shown above each prompt.
+pub fn status_line(mode: &str, model: &str, cwd: &str, tokens: u64, images: usize, yolo: bool) {
+    let sep = theme::paint("  ", FAINT);
+    let mode_c: Rgb = if mode == "agent" { ACCENT } else { ACCENT2 };
+    let mut parts = vec![
+        format!(
+            "{}{}",
+            theme::paint("◆ ", mode_c),
+            theme::paint(mode, mode_c)
+        ),
+        theme::paint(model, MUTED),
+        theme::paint(cwd, DIM),
+    ];
+    if tokens > 0 {
+        parts.push(theme::paint(&format!("{} tok", fmt_tokens(tokens)), DIM));
+    }
+    if images > 0 {
+        parts.push(theme::paint(
+            &format!("+{images} image{}", if images == 1 { "" } else { "s" }),
+            theme::INFO,
+        ));
+    }
+    if yolo {
+        parts.push(theme::paint("auto-approve", ERR));
+    }
+    line("");
+    line(&format!("  {}", parts.join(&sep)));
+}
+
+pub fn assistant_header(label: &str) {
+    line("");
+    line(&format!(
+        "  {} {}",
+        theme::paint("◆", ACCENT),
+        theme::paint_bold(label, TEXT)
+    ));
+}
+
+pub fn thought_summary(secs: f32, chars: usize) {
+    let words = (chars / 5).max(1);
+    line(&format!(
+        "  {} {}",
+        theme::paint("✻", ACCENT),
+        theme::paint(
+            &format!(
+                "thought for {secs:.1}s · ~{} words",
+                fmt_tokens(words as u64)
+            ),
+            DIM
+        )
+    ));
+}
+
+pub fn tool_start(name: &str, cat: crate::tools::Category, desc: &str) {
+    let c = theme::category_color(cat);
+    let width = super::term_width();
+    let d = theme::truncate(desc, width.saturating_sub(name.len() + 8).max(10));
+    line(&format!(
+        "  {} {} {}",
+        theme::paint("●", c),
+        theme::paint_bold(name, c),
+        theme::paint(&d, MUTED)
+    ));
+}
+
+pub fn tool_end(ok_: bool, summary: &str, ms: u128) {
+    let mark = if ok_ {
+        theme::paint("✓", OK)
+    } else {
+        theme::paint("✗", ERR)
+    };
+    let t = if ms >= 1000 {
+        format!("{:.1}s", ms as f64 / 1000.0)
+    } else {
+        format!("{ms}ms")
+    };
+    let width = super::term_width();
+    let s = theme::truncate(summary, width.saturating_sub(14).max(10));
+    let body = if ok_ {
+        theme::paint(&s, MUTED)
+    } else {
+        theme::paint(&s, ERR)
+    };
+    line(&format!(
+        "    {} {mark} {body} {}",
+        theme::paint("└", FAINT),
+        theme::paint(&t, FAINT)
+    ));
+}
+
+pub fn shell_line(text: &str, is_err: bool) {
+    let width = super::term_width();
+    let t = theme::truncate(text, width.saturating_sub(8).max(10));
+    let c = if is_err {
+        theme::Rgb(203, 120, 120)
+    } else {
+        DIM
+    };
+    line(&format!(
+        "    {} {}",
+        theme::paint("│", FAINT),
+        theme::paint(&t, c)
+    ));
+}
+
+pub fn footer(model: &str, input: u64, output: u64, secs: f32, gen_secs: f32) {
+    let mut parts = vec![model.to_string()];
+    if input > 0 || output > 0 {
+        parts.push(format!("{} in", fmt_tokens(input)));
+        parts.push(format!("{} out", fmt_tokens(output)));
+        if gen_secs > 0.2 && output > 0 {
+            parts.push(format!("{:.0} tok/s", output as f32 / gen_secs));
+        }
+    }
+    parts.push(format!("{secs:.1}s"));
+    line("");
+    line(&format!(
+        "  {} {}",
+        theme::paint("──", FAINT),
+        theme::paint(&parts.join(" · "), DIM)
+    ));
+}
+
+pub struct PermissionView<'a> {
+    pub tool: &'a str,
+    pub category: crate::tools::Category,
+    pub what: String,
+    pub detail: Vec<String>,
+    pub outside_cwd: bool,
+}
+
+/// Draw the permission card and read one key.
+/// Returns 'y' once, 's' session, 'a' always, 'n' deny, 'N' never, None = stop the turn.
+pub fn permission(v: &PermissionView) -> Option<char> {
+    let c = theme::category_color(v.category);
+    let width = super::term_width().min(100);
+    let bar = theme::paint("│", FAINT);
+    let title = format!(
+        "{} {}",
+        theme::paint("╭─", FAINT),
+        theme::paint_bold("allow?", WARN)
+    );
+    line("");
+    line(&format!("  {title}"));
+    line(&format!(
+        "  {bar} {} {}",
+        theme::paint_bold(v.tool, c),
+        theme::paint(&format!("· {}", v.category.name()), DIM)
+    ));
+    for l in v.what.lines().take(6) {
+        line(&format!(
+            "  {bar}   {}",
+            theme::truncate(l, width.saturating_sub(8))
+        ));
+    }
+    for d in &v.detail {
+        line(&format!("  {bar}   {d}"));
+    }
+    if v.outside_cwd {
+        line(&format!(
+            "  {bar}   {} {}",
+            theme::paint("!", WARN),
+            theme::paint("outside the working directory", WARN)
+        ));
+    }
+    let key = |k: &str, label: &str, col: Rgb| {
+        format!(
+            "{} {}",
+            theme::paint_bold(k, col),
+            theme::paint(label, MUTED)
+        )
+    };
+    let keys = [
+        key("y", "yes", OK),
+        key("s", "this session", OK),
+        key("a", "always", OK),
+        key("n", "no", ERR),
+        key("N", "never", ERR),
+        key("esc", "stop", DIM),
+    ]
+    .join(&theme::paint("  ", FAINT));
+    emit(&format!("  {} {keys} ", theme::paint("╰─", FAINT)));
+    let choice = super::input::read_choice(&['y', 's', 'a', 'n', 'N', '\n']);
+    line("");
+    choice.map(|c| if c == '\n' { 'y' } else { c })
+}
+
+/// Diff-style preview lines for write/edit permission cards.
+pub fn preview_edit(old: &str, new: &str) -> Vec<String> {
+    let mut v = Vec::new();
+    let max = 8;
+    let o: Vec<&str> = old.lines().collect();
+    let n: Vec<&str> = new.lines().collect();
+    for l in o.iter().take(max) {
+        v.push(theme::paint(&format!("- {}", theme::truncate(l, 90)), ERR));
+    }
+    if o.len() > max {
+        v.push(theme::paint(&format!("  … {} more", o.len() - max), DIM));
+    }
+    for l in n.iter().take(max) {
+        v.push(theme::paint(&format!("+ {}", theme::truncate(l, 90)), OK));
+    }
+    if n.len() > max {
+        v.push(theme::paint(&format!("  … {} more", n.len() - max), DIM));
+    }
+    v
+}
+
+pub fn preview_write(content: &str, existing_lines: Option<usize>) -> Vec<String> {
+    let n = content.lines().count();
+    let mut v = vec![theme::paint(
+        &match existing_lines {
+            Some(old) => format!("overwrite · {old} → {n} lines"),
+            None => format!("new file · {n} lines"),
+        },
+        MUTED,
+    )];
+    for l in content.lines().take(6) {
+        v.push(theme::paint(&format!("+ {}", theme::truncate(l, 90)), OK));
+    }
+    if n > 6 {
+        v.push(theme::paint(&format!("  … {} more lines", n - 6), DIM));
+    }
+    v
+}
+
+// ── pickers ─────────────────────────────────────────────────────────────────
+
+pub fn init_inquire() {
+    use inquire::ui::{Attributes, Color, RenderConfig, StyleSheet, Styled};
+    let rgb = |c: Rgb| Color::Rgb {
+        r: c.0,
+        g: c.1,
+        b: c.2,
+    };
+    let mut rc = RenderConfig::default_colored();
+    if theme::enabled() {
+        rc.prompt_prefix = Styled::new("◆").with_fg(rgb(ACCENT));
+        rc.answered_prompt_prefix = Styled::new("✓").with_fg(rgb(OK));
+        rc.highlighted_option_prefix = Styled::new("❯").with_fg(rgb(ACCENT));
+        rc.scroll_up_prefix = Styled::new("↑").with_fg(rgb(DIM));
+        rc.scroll_down_prefix = Styled::new("↓").with_fg(rgb(DIM));
+        rc.selected_option = Some(
+            StyleSheet::new()
+                .with_fg(rgb(ACCENT))
+                .with_attr(Attributes::BOLD),
+        );
+        rc.option = StyleSheet::new().with_fg(rgb(TEXT));
+        rc.help_message = StyleSheet::new().with_fg(rgb(DIM));
+        rc.answer = StyleSheet::new().with_fg(rgb(ACCENT2));
+        rc.prompt = StyleSheet::new().with_attr(Attributes::BOLD);
+        rc.text_input = StyleSheet::new().with_fg(rgb(TEXT));
+        rc.placeholder = StyleSheet::new().with_fg(rgb(FAINT));
+    } else {
+        rc = RenderConfig::empty();
+    }
+    inquire::set_global_render_config(rc);
+}
+
+pub struct ModelChoice {
+    pub key: String,
+    pub text: String,
+}
+
+impl std::fmt::Display for ModelChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+pub fn model_choices(models: &[ModelInfo], current: Option<&str>) -> Vec<ModelChoice> {
+    let width = super::term_width().saturating_sub(4);
+    let id_w = models
+        .iter()
+        .map(|m| m.id.chars().count())
+        .max()
+        .unwrap_or(10)
+        .clamp(12, 34);
+    models
+        .iter()
+        .map(|m| {
+            let key = m.key();
+            let mark = if Some(key.as_str()) == current {
+                "●"
+            } else {
+                " "
+            };
+            let place = if m.provider == "ollama" {
+                "local"
+            } else {
+                "cloud"
+            };
+            let mut caps = Vec::new();
+            if m.caps.tools == Some(true) {
+                caps.push("tools");
+            }
+            if m.caps.vision == Some(true) {
+                caps.push("vision");
+            }
+            if m.caps.thinking == Some(true) {
+                caps.push("think");
+            }
+            let ctx = m
+                .caps
+                .context
+                .map(|c| fmt_ctx(c).replace(" ctx", ""))
+                .unwrap_or_default();
+            let label = m.label.clone().unwrap_or_default();
+            let note = if m.offline { "listing unavailable" } else { "" };
+            let text = format!(
+                "{mark} {place}  {:<id_w$}  {:<20}  {:<17} {:>5}  {note}",
+                theme::truncate(&m.id, id_w + 1),
+                theme::truncate(&label, 21),
+                caps.join(" "),
+                ctx,
+            );
+            ModelChoice {
+                key,
+                text: theme::truncate(text.trim_end(), width),
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_numbers() {
+        assert_eq!(fmt_ctx(1_000_000), "1M ctx");
+        assert_eq!(fmt_ctx(131_072), "131k ctx");
+        assert_eq!(fmt_tokens(1234), "1.2k");
+        assert_eq!(fmt_tokens(45_000), "45k");
+        assert_eq!(fmt_tokens(12), "12");
+    }
+}

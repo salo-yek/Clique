@@ -1,0 +1,651 @@
+//! Line editor: history, multi-line input, bracketed paste, word motions and a
+//! slash-command menu with ghost-text completion.
+
+use super::theme::{self, ACCENT, DIM, FAINT, MUTED};
+use crossterm::event::{
+    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind,
+    KeyModifiers,
+};
+use crossterm::{execute, terminal};
+use std::io::{self, Write};
+use std::path::PathBuf;
+use unicode_width::UnicodeWidthChar;
+
+pub struct Command {
+    pub name: &'static str,
+    pub args: &'static str,
+    pub desc: &'static str,
+}
+
+pub enum Input {
+    Line(String),
+    Interrupt,
+    Eof,
+}
+
+pub struct Editor {
+    history: Vec<String>,
+    path: Option<PathBuf>,
+    commands: &'static [Command],
+    pub models: Vec<String>,
+}
+
+#[derive(Default)]
+struct State {
+    buf: Vec<char>,
+    cur: usize,
+    hist_idx: Option<usize>,
+    draft: Vec<char>,
+    sel: usize,
+    menu_off: bool,
+    rows_above: usize,
+}
+
+const MENU_MAX: usize = 8;
+
+impl Editor {
+    pub fn new(path: Option<PathBuf>, commands: &'static [Command]) -> Editor {
+        let history = path
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .map(|t| {
+                t.lines()
+                    .filter_map(|l| serde_json::from_str::<String>(l).ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        Editor {
+            history,
+            path,
+            commands,
+            models: Vec::new(),
+        }
+    }
+
+    fn remember(&mut self, line: &str) {
+        if line.trim().is_empty() || self.history.last().map(|l| l == line).unwrap_or(false) {
+            return;
+        }
+        self.history.push(line.to_string());
+        if self.history.len() > 1000 {
+            self.history.drain(..self.history.len() - 1000);
+        }
+        if let Some(p) = &self.path {
+            if let Some(dir) = p.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let text: String = self
+                .history
+                .iter()
+                .map(|l| format!("{}\n", serde_json::to_string(l).unwrap_or_default()))
+                .collect();
+            let _ = std::fs::write(p, text);
+        }
+    }
+
+    fn matches(&self, st: &State) -> Vec<&'static Command> {
+        if st.menu_off || st.buf.first() != Some(&'/') || st.buf.iter().any(|c| c.is_whitespace()) {
+            return Vec::new();
+        }
+        let typed: String = st.buf.iter().collect();
+        let mut v: Vec<&Command> = self
+            .commands
+            .iter()
+            .filter(|c| c.name.starts_with(&typed))
+            .collect();
+        if v.is_empty() {
+            let t = &typed[1..];
+            v = self
+                .commands
+                .iter()
+                .filter(|c| c.name.contains(t))
+                .collect();
+        }
+        v
+    }
+
+    pub fn read(&mut self, prompt: &str, prompt_w: usize) -> io::Result<Input> {
+        terminal::enable_raw_mode()?;
+        let _ = execute!(io::stdout(), EnableBracketedPaste);
+        let mut st = State::default();
+        let res = self.run(&mut st, prompt, prompt_w);
+        let _ = execute!(io::stdout(), DisableBracketedPaste);
+        terminal::disable_raw_mode()?;
+        if let Ok(Input::Line(l)) = &res {
+            self.remember(l);
+        }
+        res
+    }
+
+    fn run(&mut self, st: &mut State, prompt: &str, pw: usize) -> io::Result<Input> {
+        self.render(st, prompt, pw, false);
+        loop {
+            let ev = event::read()?;
+            match ev {
+                Event::Key(k) if k.kind != KeyEventKind::Release => {
+                    if let Some(done) = self.key(st, k) {
+                        self.render(st, prompt, pw, true);
+                        print_raw("\r\n");
+                        return Ok(done);
+                    }
+                }
+                Event::Paste(s) => {
+                    let s = s
+                        .replace("\r\n", "\n")
+                        .replace('\r', "\n")
+                        .replace('\t', "    ");
+                    for c in s.chars().filter(|c| !c.is_control() || *c == '\n') {
+                        insert(st, c);
+                    }
+                }
+                Event::Resize(..) => {}
+                _ => continue,
+            }
+            self.render(st, prompt, pw, false);
+        }
+    }
+
+    fn key(&mut self, st: &mut State, k: KeyEvent) -> Option<Input> {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = k.modifiers.contains(KeyModifiers::ALT);
+        let shift = k.modifiers.contains(KeyModifiers::SHIFT);
+        let menu = self.matches(st);
+        match k.code {
+            KeyCode::Enter => {
+                if !menu.is_empty() {
+                    let c = menu[st.sel.min(menu.len() - 1)];
+                    let typed: String = st.buf.iter().collect();
+                    if typed != c.name {
+                        set(st, c.name);
+                        if !c.args.is_empty() && !c.args.starts_with('[') {
+                            insert(st, ' ');
+                            return None;
+                        }
+                    }
+                    return Some(Input::Line(c.name.to_string()));
+                }
+                if alt || shift {
+                    insert(st, '\n');
+                } else if st.cur > 0 && st.buf[st.cur - 1] == '\\' {
+                    st.buf[st.cur - 1] = '\n';
+                } else {
+                    let s: String = st.buf.iter().collect();
+                    return Some(Input::Line(s));
+                }
+            }
+            KeyCode::Char('j') if ctrl => insert(st, '\n'),
+            KeyCode::Char('c') if ctrl => {
+                if st.buf.is_empty() {
+                    return Some(Input::Interrupt);
+                }
+                st.buf.clear();
+                st.cur = 0;
+            }
+            KeyCode::Char('d') if ctrl => {
+                if st.buf.is_empty() {
+                    return Some(Input::Eof);
+                }
+                if st.cur < st.buf.len() {
+                    st.buf.remove(st.cur);
+                }
+            }
+            KeyCode::Char('a') if ctrl => st.cur = line_start(st),
+            KeyCode::Char('e') if ctrl => st.cur = line_end(st),
+            KeyCode::Char('u') if ctrl => {
+                let s = line_start(st);
+                st.buf.drain(s..st.cur);
+                st.cur = s;
+            }
+            KeyCode::Char('k') if ctrl => {
+                let e = line_end(st);
+                st.buf.drain(st.cur..e);
+            }
+            KeyCode::Char('w') if ctrl => delete_word_back(st),
+            KeyCode::Char('l') if ctrl => {
+                print_raw("\x1b[2J\x1b[H");
+                st.rows_above = 0;
+            }
+            KeyCode::Home => st.cur = line_start(st),
+            KeyCode::End => st.cur = line_end(st),
+            KeyCode::Backspace if ctrl || alt => delete_word_back(st),
+            KeyCode::Backspace => {
+                if st.cur > 0 {
+                    st.cur -= 1;
+                    st.buf.remove(st.cur);
+                }
+                st.menu_off = false;
+            }
+            KeyCode::Delete => {
+                if st.cur < st.buf.len() {
+                    st.buf.remove(st.cur);
+                }
+            }
+            KeyCode::Left if ctrl || alt => st.cur = word_left(st),
+            KeyCode::Right if ctrl || alt => st.cur = word_right(st),
+            KeyCode::Left => st.cur = st.cur.saturating_sub(1),
+            KeyCode::Right => {
+                if st.cur == st.buf.len() {
+                    if let Some(c) = menu.get(st.sel) {
+                        set(st, c.name);
+                    }
+                } else {
+                    st.cur += 1;
+                }
+            }
+            KeyCode::Tab => {
+                if let Some(c) = menu.get(st.sel.min(menu.len().saturating_sub(1))) {
+                    set(st, c.name);
+                    if !c.args.is_empty() {
+                        insert(st, ' ');
+                    }
+                } else {
+                    self.complete_arg(st);
+                }
+            }
+            KeyCode::Up => {
+                if !menu.is_empty() {
+                    st.sel = if st.sel == 0 {
+                        menu.len().min(MENU_MAX) - 1
+                    } else {
+                        st.sel - 1
+                    };
+                } else if cur_line(st) > 0 {
+                    move_vertical(st, -1);
+                } else {
+                    self.history_prev(st);
+                }
+            }
+            KeyCode::Down => {
+                if !menu.is_empty() {
+                    st.sel = (st.sel + 1) % menu.len().min(MENU_MAX);
+                } else if cur_line(st) < line_count(st) - 1 {
+                    move_vertical(st, 1);
+                } else {
+                    self.history_next(st);
+                }
+            }
+            KeyCode::Esc => {
+                if !menu.is_empty() {
+                    st.menu_off = true;
+                }
+            }
+            KeyCode::Char(c) if !ctrl || alt => {
+                insert(st, c);
+                st.sel = 0;
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn complete_arg(&self, st: &mut State) {
+        let text: String = st.buf.iter().collect();
+        let Some(rest) = text.strip_prefix("/model ") else {
+            return;
+        };
+        let hits: Vec<&String> = self
+            .models
+            .iter()
+            .filter(|m| {
+                m.starts_with(rest) || m.split('/').nth(1).is_some_and(|id| id.starts_with(rest))
+            })
+            .collect();
+        if hits.len() == 1 {
+            set(st, &format!("/model {}", hits[0]));
+        } else if hits.len() > 1 {
+            // Extend to the longest common prefix.
+            let first = hits[0].as_str();
+            let mut n = first.len();
+            for h in &hits[1..] {
+                n = n.min(
+                    first
+                        .bytes()
+                        .zip(h.bytes())
+                        .take_while(|(a, b)| a == b)
+                        .count(),
+                );
+            }
+            if n > rest.len() && first.is_char_boundary(n) {
+                set(st, &format!("/model {}", &first[..n]));
+            }
+        }
+    }
+
+    fn history_prev(&self, st: &mut State) {
+        if self.history.is_empty() {
+            return;
+        }
+        let idx = match st.hist_idx {
+            None => {
+                st.draft = st.buf.clone();
+                self.history.len() - 1
+            }
+            Some(0) => 0,
+            Some(i) => i - 1,
+        };
+        st.hist_idx = Some(idx);
+        st.buf = self.history[idx].chars().collect();
+        st.cur = st.buf.len();
+        st.menu_off = true;
+    }
+
+    fn history_next(&self, st: &mut State) {
+        let Some(i) = st.hist_idx else { return };
+        if i + 1 >= self.history.len() {
+            st.hist_idx = None;
+            st.buf = std::mem::take(&mut st.draft);
+        } else {
+            st.hist_idx = Some(i + 1);
+            st.buf = self.history[i + 1].chars().collect();
+        }
+        st.cur = st.buf.len();
+    }
+
+    fn render(&self, st: &mut State, prompt: &str, pw: usize, final_: bool) {
+        let width = super::term_width();
+        let mut out = String::from("\r");
+        if st.rows_above > 0 {
+            out.push_str(&format!("\x1b[{}A", st.rows_above));
+        }
+        out.push_str("\x1b[J");
+
+        let text: String = st.buf.iter().collect();
+        let lines: Vec<&str> = text.split('\n').collect();
+        let (cl, cc) = cursor_line_col(st);
+        let cont = format!(
+            "{}{} ",
+            " ".repeat(pw.saturating_sub(2)),
+            theme::paint("┊", FAINT)
+        );
+
+        let menu = if final_ { Vec::new() } else { self.matches(st) };
+        let sel = st.sel.min(menu.len().saturating_sub(1));
+        let ghost = menu
+            .get(sel)
+            .and_then(|c| c.name.strip_prefix(text.as_str()))
+            .filter(|g| !g.is_empty())
+            .map(|g| g.to_string());
+
+        let mut row = 0usize;
+        let mut cursor = (0usize, 0usize);
+        let mut end = (0usize, 0usize);
+        let mut end_w = 0usize;
+        for (i, l) in lines.iter().enumerate() {
+            if i > 0 {
+                out.push_str("\r\n");
+            }
+            out.push_str(if i == 0 { prompt } else { &cont });
+            if i == 0 && l.starts_with('/') {
+                let (cmd, rest) = l.split_at(l.find(' ').unwrap_or(l.len()));
+                out.push_str(&theme::paint(cmd, ACCENT));
+                out.push_str(rest);
+            } else {
+                out.push_str(l);
+            }
+            let lw = pw + str_width(l);
+            if i == cl {
+                let before: String = l.chars().take(cc).collect();
+                let cw = pw + str_width(&before);
+                cursor = (row + cw / width, cw % width);
+            }
+            if i == lines.len() - 1 {
+                let mut total = lw;
+                if let Some(g) = &ghost {
+                    out.push_str(&theme::paint(g, DIM));
+                    total += str_width(g);
+                }
+                end = (row + total / width, total % width);
+                end_w = total;
+            }
+            row += lw.max(1).div_ceil(width);
+        }
+        if end.1 == 0 && end_w > 0 {
+            out.push_str("\r\n");
+        }
+        let mut menu_rows = 0usize;
+        for (i, c) in menu.iter().take(MENU_MAX).enumerate() {
+            let pointer = if i == sel {
+                theme::paint("❯", ACCENT)
+            } else {
+                " ".into()
+            };
+            let name = if i == sel {
+                theme::paint_bold(c.name, ACCENT)
+            } else {
+                theme::paint(c.name, theme::TEXT)
+            };
+            let pad = 12usize.saturating_sub(c.name.chars().count());
+            let args = if c.args.is_empty() {
+                String::new()
+            } else {
+                format!("{} ", c.args)
+            };
+            let plain_len = pw
+                + 2
+                + c.name.chars().count()
+                + pad
+                + 1
+                + args.chars().count()
+                + c.desc.chars().count();
+            let desc = if plain_len >= width {
+                theme::truncate(
+                    c.desc,
+                    width
+                        .saturating_sub(pw + 4 + c.name.len() + pad + args.len())
+                        .max(1),
+                )
+            } else {
+                c.desc.to_string()
+            };
+            out.push_str(&format!(
+                "\r\n{}{pointer} {name}{} {}{}",
+                " ".repeat(pw.saturating_sub(2)),
+                " ".repeat(pad),
+                theme::paint(&args, DIM),
+                theme::paint(&desc, MUTED)
+            ));
+            menu_rows += 1;
+        }
+        if menu.len() > MENU_MAX {
+            out.push_str(&format!(
+                "\r\n{}{}",
+                " ".repeat(pw),
+                theme::paint(&format!("… {} more", menu.len() - MENU_MAX), DIM)
+            ));
+            menu_rows += 1;
+        }
+        let target = if final_ { end } else { cursor };
+        let now = end.0 + menu_rows;
+        if now > target.0 {
+            out.push_str(&format!("\x1b[{}A", now - target.0));
+        }
+        out.push('\r');
+        if target.1 > 0 {
+            out.push_str(&format!("\x1b[{}C", target.1));
+        }
+        st.rows_above = target.0;
+        print_raw(&out);
+    }
+}
+
+fn print_raw(s: &str) {
+    let _g = super::OUT.lock().unwrap_or_else(|e| e.into_inner());
+    let mut o = io::stdout().lock();
+    let _ = o.write_all(s.as_bytes());
+    let _ = o.flush();
+}
+
+fn str_width(s: &str) -> usize {
+    s.chars().map(|c| c.width().unwrap_or(0)).sum()
+}
+
+fn insert(st: &mut State, c: char) {
+    let c = if c == '\t' { ' ' } else { c };
+    st.buf.insert(st.cur, c);
+    st.cur += 1;
+    st.hist_idx = None;
+}
+
+fn set(st: &mut State, s: &str) {
+    st.buf = s.chars().collect();
+    st.cur = st.buf.len();
+}
+
+fn line_start(st: &State) -> usize {
+    st.buf[..st.cur]
+        .iter()
+        .rposition(|c| *c == '\n')
+        .map_or(0, |p| p + 1)
+}
+
+fn line_end(st: &State) -> usize {
+    st.buf[st.cur..]
+        .iter()
+        .position(|c| *c == '\n')
+        .map_or(st.buf.len(), |p| st.cur + p)
+}
+
+fn cur_line(st: &State) -> usize {
+    st.buf[..st.cur].iter().filter(|c| **c == '\n').count()
+}
+
+fn line_count(st: &State) -> usize {
+    st.buf.iter().filter(|c| **c == '\n').count() + 1
+}
+
+fn cursor_line_col(st: &State) -> (usize, usize) {
+    (cur_line(st), st.cur - line_start(st))
+}
+
+fn move_vertical(st: &mut State, dir: i32) {
+    let col = st.cur - line_start(st);
+    if dir < 0 {
+        let start = line_start(st);
+        if start == 0 {
+            return;
+        }
+        let prev_end = start - 1;
+        let prev_start = st.buf[..prev_end]
+            .iter()
+            .rposition(|c| *c == '\n')
+            .map_or(0, |p| p + 1);
+        st.cur = (prev_start + col).min(prev_end);
+    } else {
+        let end = line_end(st);
+        if end >= st.buf.len() {
+            return;
+        }
+        let next_start = end + 1;
+        let next_end = st.buf[next_start..]
+            .iter()
+            .position(|c| *c == '\n')
+            .map_or(st.buf.len(), |p| next_start + p);
+        st.cur = (next_start + col).min(next_end);
+    }
+}
+
+fn word_left(st: &State) -> usize {
+    let mut i = st.cur;
+    while i > 0 && !st.buf[i - 1].is_alphanumeric() {
+        i -= 1;
+    }
+    while i > 0 && st.buf[i - 1].is_alphanumeric() {
+        i -= 1;
+    }
+    i
+}
+
+fn word_right(st: &State) -> usize {
+    let mut i = st.cur;
+    let n = st.buf.len();
+    while i < n && !st.buf[i].is_alphanumeric() {
+        i += 1;
+    }
+    while i < n && st.buf[i].is_alphanumeric() {
+        i += 1;
+    }
+    i
+}
+
+fn delete_word_back(st: &mut State) {
+    let to = word_left(st);
+    st.buf.drain(to..st.cur);
+    st.cur = to;
+}
+
+/// Read a single choice key in raw mode. Returns `None` on Esc / Ctrl+C.
+pub fn read_choice(valid: &[char]) -> Option<char> {
+    if terminal::enable_raw_mode().is_err() {
+        return None;
+    }
+    let res = loop {
+        match event::read() {
+            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => match k.code {
+                KeyCode::Esc => break None,
+                KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => break None,
+                KeyCode::Enter if valid.contains(&'\n') => break Some('\n'),
+                KeyCode::Char(c) if valid.contains(&c) => break Some(c),
+                _ => {}
+            },
+            Ok(_) => {}
+            Err(_) => break None,
+        }
+    };
+    let _ = terminal::disable_raw_mode();
+    res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn st(s: &str, cur: usize) -> State {
+        State {
+            buf: s.chars().collect(),
+            cur,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn motions() {
+        let mut s = st("hello big world", 15);
+        assert_eq!(word_left(&s), 10);
+        delete_word_back(&mut s);
+        assert_eq!(s.buf.iter().collect::<String>(), "hello big ");
+        let mut m = st("ab\ncdef\ng", 6);
+        move_vertical(&mut m, -1);
+        assert_eq!(m.cur, 2);
+        move_vertical(&mut m, 1);
+        assert_eq!(m.cur, 5);
+        assert_eq!(cursor_line_col(&m), (1, 2));
+    }
+
+    static CMDS: [Command; 3] = [
+        Command {
+            name: "/model",
+            args: "[name]",
+            desc: "",
+        },
+        Command {
+            name: "/mode",
+            args: "",
+            desc: "",
+        },
+        Command {
+            name: "/help",
+            args: "",
+            desc: "",
+        },
+    ];
+
+    #[test]
+    fn menu_filters_by_prefix() {
+        let e = Editor::new(None, &CMDS);
+        let s = st("/mo", 3);
+        let m: Vec<_> = e.matches(&s).iter().map(|c| c.name).collect();
+        assert_eq!(m, vec!["/model", "/mode"]);
+        let s = st("/model x", 8);
+        assert!(e.matches(&s).is_empty());
+    }
+}
