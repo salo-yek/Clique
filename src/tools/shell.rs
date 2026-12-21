@@ -235,7 +235,6 @@ async fn kill_tree(child: &mut tokio::process::Child, pid: Option<u32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn blocks_catastrophes_but_not_dev_null() {
@@ -250,6 +249,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn runs_and_times_out() {
+        use serde_json::json;
         let ctx = Ctx {
             cwd: std::env::temp_dir(),
             client: reqwest::Client::new(),
