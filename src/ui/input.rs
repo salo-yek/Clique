@@ -40,8 +40,8 @@ pub struct Editor {
     pub indent: usize,
     /// Dim hint drawn under the prompt while there is room for it.
     pub footer: Option<String>,
-    /// Draw the launcher composer as a soft tinted field.
-    pub field: bool,
+    /// Draw the launcher composer between two quiet horizontal rules.
+    pub frame: bool,
     files: RefCell<FileCache>,
     last_rows: usize,
 }
@@ -85,7 +85,7 @@ impl Editor {
             root: PathBuf::from("."),
             indent: 0,
             footer: None,
-            field: false,
+            frame: false,
             files: RefCell::new(FileCache {
                 at: Instant::now() - Duration::from_secs(10),
                 list: Vec::new(),
@@ -98,7 +98,7 @@ impl Editor {
     pub fn reset_layout(&mut self) {
         self.indent = 0;
         self.footer = None;
-        self.field = false;
+        self.frame = false;
         self.last_rows = 0;
     }
 
@@ -444,6 +444,12 @@ impl Editor {
         out.push_str("\x1b[J");
 
         let panel_w = width.saturating_sub(2 * indent).max(20);
+        let rule = theme::paint(&"─".repeat(panel_w), FAINT);
+        if self.frame {
+            out.push_str(&margin);
+            out.push_str(&rule);
+            out.push_str("\r\n");
+        }
 
         let text: String = st.buf.iter().collect();
         let lines: Vec<&str> = text.split('\n').collect();
@@ -459,9 +465,9 @@ impl Editor {
         let needle = text.trim_start_matches('/').to_string();
         let sel = st.sel.min(menu.len().saturating_sub(1));
 
-        let inner = if self.field { " " } else { "" };
+        let inner = if self.frame { "  " } else { "" };
         let inner_w = inner.len();
-        let avail = if self.field {
+        let avail = if self.frame {
             panel_w.saturating_sub(inner_w + pw).max(8)
         } else {
             width.saturating_sub(indent + pw).max(8)
@@ -470,7 +476,7 @@ impl Editor {
         let mut cursor = (0usize, 0usize);
         let mut end = (0usize, 0usize);
         let mut end_w = 0usize;
-        if self.field {
+        if self.frame {
             // The composer wraps inside its panel instead of across the terminal.
             let mut rows: Vec<(usize, usize, String, bool)> = Vec::new();
             for (i, l) in lines.iter().enumerate() {
@@ -483,30 +489,16 @@ impl Editor {
                 if vi > 0 {
                     out.push_str("\r\n");
                 }
-                let mut content = String::from(inner);
-                content.push_str(if *first && *li == 0 { prompt } else { &cont });
+                out.push_str(&margin);
+                out.push_str(inner);
+                out.push_str(if *first && *li == 0 { prompt } else { &cont });
                 if *first && *li == 0 && chunk.starts_with('/') {
                     let (cmd, rest) = chunk.split_at(chunk.find(' ').unwrap_or(chunk.len()));
-                    content.push_str(&theme::paint(cmd, ACCENT));
-                    content.push_str(rest);
+                    out.push_str(&theme::paint(cmd, ACCENT));
+                    out.push_str(rest);
                 } else {
-                    content.push_str(chunk);
+                    out.push_str(chunk);
                 }
-                if vi == last && !final_ && st.buf.is_empty() && menu.is_empty() && files.is_empty()
-                {
-                    if let Some(p) = &self.placeholder {
-                        let room = avail.saturating_sub(1);
-                        if room > 8 {
-                            content.push_str(&theme::paint(&theme::truncate(p, room), FAINT));
-                        }
-                    }
-                }
-                let content_w = theme::visible_width(&content);
-                out.push_str(&margin);
-                out.push_str(&theme::bg(theme::FIELD));
-                out.push_str(&theme::keep_bg(&content, theme::FIELD));
-                out.push_str(&" ".repeat(panel_w.saturating_sub(content_w)));
-                out.push_str(theme::reset());
                 let col = indent + inner_w + pw + str_width(chunk);
                 if *li == cl && *start <= cc {
                     let before: String = chunk.chars().take(cc - *start).collect();
@@ -547,7 +539,7 @@ impl Editor {
                 row += lw.max(1).div_ceil(width);
             }
         }
-        if !self.field && !final_ && menu.is_empty() && st.buf.is_empty() {
+        if !final_ && menu.is_empty() && st.buf.is_empty() {
             if let Some(p) = &self.placeholder {
                 let room = avail.saturating_sub(1);
                 if room > 8 {
@@ -555,7 +547,7 @@ impl Editor {
                 }
             }
         }
-        if !self.field && end.1 == 0 && end_w > 0 {
+        if !self.frame && end.1 == 0 && end_w > 0 {
             out.push_str("\r\n");
         }
         let mut menu_rows = 0usize;
@@ -563,17 +555,18 @@ impl Editor {
         let row_w = super::widgets::rule_w()
             .min(width.saturating_sub(2 * indent + 2))
             .max(20);
+        if !final_ && !menu_open && self.frame {
+            out.push_str("\r\n");
+            out.push_str(&margin);
+            out.push_str(&rule);
+            menu_rows += 1;
+        }
         if !final_ && !menu_open {
             if let Some(f) = &self.footer {
                 let fw = theme::visible_width(f);
                 if fw + 4 <= width {
                     out.push_str("\r\n");
-                    if self.field {
-                        out.push_str(&margin);
-                        out.push_str(inner);
-                    } else {
-                        out.push_str(&" ".repeat(width.saturating_sub(fw) / 2));
-                    }
+                    out.push_str(&" ".repeat(width.saturating_sub(fw) / 2));
                     out.push_str(&theme::paint(f, FAINT));
                     menu_rows += 1;
                 }
@@ -689,7 +682,13 @@ impl Editor {
                 menu_rows += 1;
             }
         }
-        let base = 0usize;
+        if !final_ && menu_open && self.frame {
+            out.push_str("\r\n");
+            out.push_str(&margin);
+            out.push_str(&rule);
+            menu_rows += 1;
+        }
+        let base = usize::from(self.frame);
         let target = if final_ { end } else { cursor };
         let target = (target.0 + base, target.1);
         let now = end.0 + base + menu_rows;

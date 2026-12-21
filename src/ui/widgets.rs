@@ -50,7 +50,7 @@ pub fn keycap(k: &str) -> String {
 
 // ── visual language ─────────────────────────────────────────────────────────
 //
-// A quiet, marker-led transcript. A tinted welcome card opens the session; every
+// A quiet, marker-led transcript. The block wordmark opens the session; every
 // assistant step and tool call is marked with a dot, tool output hangs off a
 // corner glyph, the user speaks from a tinted block, and keys are shown as
 // bold caps. No vertical bars anywhere.
@@ -59,25 +59,21 @@ pub fn rule_w() -> usize {
     super::term_width().saturating_sub(4).clamp(16, 96)
 }
 
-/// One row of a tinted card: `text` padded to `width` columns.
-pub fn card_row(text: &str, width: usize) -> String {
-    if !theme::enabled() {
-        return format!(" {text}");
-    }
-    let w = theme::visible_width(text);
-    let pad = width.saturating_sub(w + 2);
-    format!(
-        "{bg} {text}{pad}{reset}",
-        bg = theme::bg(theme::FIELD),
-        text = theme::keep_bg(text, theme::FIELD),
-        pad = " ".repeat(pad),
-        reset = theme::reset()
-    )
-}
+/// "Clique" in a slanted ASCII face, from the classic `slant` figlet alphabet.
+const WORDMARK: [&str; 6] = [
+    r"   _________",
+    r"  / ____/ (_)___ ___  _____",
+    r" / /   / / / __ `/ / / / _ \",
+    r"/ /___/ / / /_/ / /_/ /  __/",
+    r"\____/_/_/\__, /\__,_/\___/",
+    r"            /_/",
+];
 
-/// An empty row of a tinted card.
-pub fn card_blank(width: usize) -> String {
-    card_row("", width)
+pub fn wordmark() -> Vec<String> {
+    WORDMARK
+        .iter()
+        .map(|row| theme::paint_bold(row, TEXT))
+        .collect()
 }
 
 /// Echo a slash command that was submitted from the centred home screen.
@@ -662,6 +658,11 @@ mod tests {
         assert_eq!(fmt_tokens(1234), "1.2k");
         assert_eq!(fmt_tokens(45_000), "45k");
         assert_eq!(fmt_tokens(12), "12");
+    }
+
+    #[test]
+    fn wordmark_is_ascii() {
+        assert!(WORDMARK.iter().all(|row| row.is_ascii()));
     }
 
     #[test]
