@@ -155,6 +155,15 @@ pub fn chip(label: &str, c: Rgb) -> String {
     format!("{}{}{label}{}", bold(), fg(c), reset())
 }
 
+/// Re-apply a background after every reset inside an already styled string, so
+/// a tinted card keeps its background across coloured segments.
+pub fn keep_bg(styled: &str, c: Rgb) -> String {
+    if !enabled() {
+        return styled.to_string();
+    }
+    styled.replace("\x1b[0m", &format!("\x1b[0m{}", bg(c)))
+}
+
 /// A quieter label in `c`.
 pub fn tag(label: &str, c: Rgb) -> String {
     paint(label, c)
