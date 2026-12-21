@@ -28,6 +28,7 @@ pub struct Editor {
     path: Option<PathBuf>,
     commands: &'static [Command],
     pub models: Vec<String>,
+    last_rows: usize,
 }
 
 #[derive(Default)]
@@ -59,7 +60,14 @@ impl Editor {
             path,
             commands,
             models: Vec::new(),
+            last_rows: 0,
         }
+    }
+
+    /// Erase the input block that was just submitted, leaving the cursor at its first row.
+    pub fn clear_submitted(&self) {
+        let up = self.last_rows + 1;
+        print_raw(&format!("\r\x1b[{up}A\x1b[J"));
     }
 
     fn remember(&mut self, line: &str) {
@@ -125,6 +133,7 @@ impl Editor {
                 Event::Key(k) if k.kind != KeyEventKind::Release => {
                     if let Some(done) = self.key(st, k) {
                         self.render(st, prompt, pw, true);
+                        self.last_rows = st.rows_above;
                         print_raw("\r\n");
                         return Ok(done);
                     }

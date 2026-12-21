@@ -23,8 +23,8 @@ Clique is a single binary that turns your terminal into a chat and agent workspa
 - **Two providers, every model** — [Ollama](https://ollama.com) for local models, [OpenRouter](https://openrouter.ai) for DeepSeek, Mistral, and hundreds more behind a single key.
 - **Agent mode with real tools** — read, search, find, edit, write and delete files, run shell commands, search the web, fetch pages, look at images, do math.
 - **You stay in control** — risky actions ask first with a preview (`- old` / `+ new` diffs, the exact command). Approve once, for the session, always, or never.
-- **Streaming Markdown** — headings, lists, tables with borders, code blocks and inline code are formatted *as the tokens arrive*, word-wrapped to your terminal.
-- **Reasoning-aware** — thinking models show a compact *"thought for 3.1s"* line, or stream their reasoning with `/think show`. Reasoning is passed back between tool calls, as models like DeepSeek V4.1 require.
+- **Streaming Markdown** — headings, lists, tables with borders, code blocks and inline code are formatted *as the tokens arrive*, word-wrapped to your terminal. User turns, replies and reasoning each get their own quiet rail and colour.
+- **Reasoning-aware** — thinking models show a compact italic *"thought for 3.1s"* line, or unfold their reasoning in muted copper with `/think show`. Reasoning is passed back between tool calls, as models like DeepSeek V4.1 require.
 - **Vision** — attach screenshots with `/image`, or let the agent open images with `view_image`.
 - **A real line editor** — history, multi-line input, bracketed paste, word motions, and a slash-command menu with ghost-text completion.
 - **Sessions** — conversations autosave; `clique -c` resumes, `/save` and `/load` keep named ones, `/export` writes Markdown.

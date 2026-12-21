@@ -161,6 +161,7 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
         let mut filter = TagFilter::default();
         let mut reasoning_chars = 0usize;
         let mut text_started = false;
+        let mut thinking_started = false;
         let mut first_token: Option<Instant> = None;
         let started = Instant::now();
 
@@ -176,6 +177,10 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
                         if show_thinking {
                             if let Some(s) = spinner.as_mut() {
                                 s.stop();
+                            }
+                            if !thinking_started {
+                                thinking_started = true;
+                                widgets::thinking_start();
                             }
                             emit(&rmd.push(&r));
                         } else if let Some(s) = spinner.as_ref() {
@@ -205,6 +210,13 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
                             if reasoning_chars > 0 {
                                 if show_thinking {
                                     emit(&rmd.finish());
+                                    if thinking_started {
+                                        thinking_started = false;
+                                        widgets::thinking_end(
+                                            started.elapsed().as_secs_f32(),
+                                            reasoning_chars,
+                                        );
+                                    }
                                     emit("\n");
                                 } else {
                                     widgets::thought_summary(
@@ -236,6 +248,9 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
             if reasoning_chars > 0 && !text_started {
                 if show_thinking {
                     emit(&rmd.finish());
+                    if thinking_started {
+                        widgets::thinking_end(started.elapsed().as_secs_f32(), reasoning_chars);
+                    }
                 } else if result.as_ref().is_some_and(|r| r.is_ok()) {
                     widgets::thought_summary(started.elapsed().as_secs_f32(), reasoning_chars);
                 }

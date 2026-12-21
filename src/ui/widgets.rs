@@ -1,9 +1,12 @@
 //! Reusable pieces of the interface: banner, status line, tool cards, permission prompt,
 //! pickers and small message helpers.
 
-use super::theme::{self, Rgb, ACCENT, ACCENT2, DIM, ERR, FAINT, MUTED, OK, TEXT, WARN};
+use super::theme::{
+    self, Rgb, ACCENT, ACCENT2, DIM, ERR, FAINT, MUTED, OK, TEXT, THINK_LINE, WARN,
+};
 use super::{emit, line};
 use crate::providers::{Caps, ModelInfo};
+use unicode_width::UnicodeWidthChar;
 
 pub fn ok(msg: &str) {
     line(&format!("  {} {}", theme::paint("✓", OK), msg));
@@ -41,7 +44,8 @@ pub fn section(title: &str) {
 //
 // A quiet editorial look: a solid rail (▌) introduces a block, a hairline rail
 // (▏) runs down the body of a reply, and double/single rules separate sections.
-// Nothing is coloured with a gradient — each role owns exactly one colour.
+// Nothing is coloured with a gradient — each role owns exactly one colour:
+// you = sage, assistant = copper/ink, thinking = quiet copper.
 
 pub fn rail() -> String {
     format!("  {} ", theme::paint("▏", FAINT))
@@ -49,6 +53,10 @@ pub fn rail() -> String {
 
 pub fn head() -> String {
     format!("  {} ", theme::paint("▌", ACCENT))
+}
+
+fn user_head() -> String {
+    format!("  {} ", theme::paint("▌", ACCENT2))
 }
 
 pub fn rule_w() -> usize {
@@ -130,6 +138,75 @@ pub fn prompt(agent: bool) -> (String, usize) {
     (format!("{} ", theme::paint_bold("❯", c)), 2)
 }
 
+/// Word-wrap plain text to `width` columns, preserving blank lines and breaking
+/// overlong words. Used for the printed user message.
+fn wrap_plain(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut out = Vec::new();
+    for raw in text.split('\n') {
+        let expanded = raw.replace('\t', "    ");
+        let line = expanded.trim_end();
+        if line.trim().is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        let mut cur = String::new();
+        let mut cur_w = 0usize;
+        for word in line.split_whitespace() {
+            let word_w: usize = word.chars().map(|c| c.width().unwrap_or(0)).sum();
+            if cur_w > 0 && cur_w + 1 + word_w > width {
+                out.push(std::mem::take(&mut cur));
+                cur_w = 0;
+            }
+            if word_w > width {
+                for ch in word.chars() {
+                    let cw = ch.width().unwrap_or(0);
+                    if cur_w > 0 && cur_w + cw > width {
+                        out.push(std::mem::take(&mut cur));
+                        cur_w = 0;
+                    }
+                    cur.push(ch);
+                    cur_w += cw;
+                }
+            } else {
+                if cur_w > 0 {
+                    cur.push(' ');
+                    cur_w += 1;
+                }
+                cur.push_str(word);
+                cur_w += word_w;
+            }
+        }
+        if !cur.is_empty() {
+            out.push(cur);
+        }
+    }
+    if out.is_empty() {
+        out.push(String::new());
+    }
+    out
+}
+
+/// Echo a submitted user message as a sage-railed block.
+pub fn user_message(text: &str) {
+    let width = rule_w();
+    let label = format!("{}{}", user_head(), theme::paint_bold("you", ACCENT2));
+    let tail_w = width.saturating_sub(4);
+    if tail_w >= 8 {
+        line(&format!("{} {}", label, rule(tail_w)));
+    } else {
+        line(&label);
+    }
+    let bar = theme::paint("▌", ACCENT2);
+    for l in wrap_plain(text, width) {
+        if l.is_empty() {
+            line(&format!("  {bar}"));
+        } else {
+            line(&format!("  {bar} {}", theme::paint(&l, TEXT)));
+        }
+    }
+}
+
 /// Dim context line shown above each prompt, separated from the turn above by a rule.
 pub fn status_line(mode: &str, model: &str, cwd: &str, tokens: u64, images: usize, yolo: bool) {
     let sep = theme::paint("   ", FAINT);
@@ -158,10 +235,11 @@ pub fn status_line(mode: &str, model: &str, cwd: &str, tokens: u64, images: usiz
 
 pub fn assistant_header(label: &str) {
     line("");
-    let label_w = label.chars().count();
-    let avail = super::term_width().saturating_sub(4 + label_w + 3);
-    let tail = if avail >= 8 {
-        format!(" {}", rule(avail.min(80)))
+    let width = rule_w();
+    let label_w = theme::visible_width(label);
+    let tail_w = width.saturating_sub(label_w + 1);
+    let tail = if tail_w >= 8 {
+        format!(" {}", rule(tail_w))
     } else {
         String::new()
     };
@@ -172,17 +250,40 @@ pub fn assistant_header(label: &str) {
     ));
 }
 
-pub fn thought_summary(secs: f32, chars: usize) {
+fn words_phrase(chars: usize) -> String {
     let words = (chars / 5).max(1);
+    format!("~{} words", fmt_tokens(words as u64))
+}
+
+/// Compact one-line summary shown when thought text is hidden.
+pub fn thought_summary(secs: f32, chars: usize) {
     line(&format!(
         "{}{} {}",
         rail(),
         theme::paint("✻", ACCENT),
-        theme::paint(
-            &format!(
-                "thought for {secs:.1}s · ~{} words",
-                fmt_tokens(words as u64)
-            ),
+        theme::paint_italic(
+            &format!("thought for {secs:.1}s · {}", words_phrase(chars)),
+            DIM
+        )
+    ));
+}
+
+/// Opening line of the expanded thinking block.
+pub fn thinking_start() {
+    line(&format!(
+        "  {} {}",
+        theme::paint("✻", ACCENT),
+        theme::paint_italic("thinking", MUTED)
+    ));
+}
+
+/// Closing caption under the expanded thinking block.
+pub fn thinking_end(secs: f32, chars: usize) {
+    line(&format!(
+        "  {} {}",
+        theme::paint("╵", THINK_LINE),
+        theme::paint_italic(
+            &format!("thought for {secs:.1}s · {}", words_phrase(chars)),
             DIM
         )
     ));
@@ -489,6 +590,28 @@ pub fn model_choices(models: &[ModelInfo], current: Option<&str>) -> Vec<ModelCh
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wraps_user_text() {
+        let lines = wrap_plain("one two three four\n\nsupercalifragilistic", 10);
+        assert_eq!(lines[0], "one two");
+        assert_eq!(lines[1], "three four");
+        assert_eq!(lines[2], "");
+        assert!(lines[3..].iter().all(|l| l.width_at_most(10)));
+        assert_eq!(lines[3..].concat(), "supercalifragilistic");
+    }
+
+    trait WidthAtMost {
+        fn width_at_most(&self, n: usize) -> bool;
+    }
+    impl WidthAtMost for String {
+        fn width_at_most(&self, n: usize) -> bool {
+            self.chars()
+                .map(|c| unicode_width::UnicodeWidthChar::width(c).unwrap_or(0))
+                .sum::<usize>()
+                <= n
+        }
+    }
 
     #[test]
     fn formats_numbers() {
