@@ -173,6 +173,8 @@ pub struct App {
     pub plain: bool,
     pub text_tool_models: HashSet<String>,
     pub started: Instant,
+    /// Number of user turns so far — every turn is printed as a numbered entry.
+    pub turn: u32,
 }
 
 fn pm_id(key: &str) -> String {
@@ -224,6 +226,7 @@ impl App {
             plain,
             text_tool_models: HashSet::new(),
             started: Instant::now(),
+            turn: 0,
         }
     }
 
@@ -368,27 +371,25 @@ impl App {
     pub fn welcome(&self) {
         widgets::banner();
         for p in &self.reg.providers {
-            match &p.status {
-                Status::Online(n) => line(&format!(
-                    "  {} {}  {}",
-                    theme::paint("●", OK),
-                    theme::paint(&p.spec.name, TEXT),
-                    theme::paint(&format!("{n} models"), DIM)
+            let row = match &p.status {
+                Status::Online(n) => Some((theme::chip("online", OK), TEXT, format!("{n} models"))),
+                Status::Offline(why) if !p.spec.local || p.spec.id == "ollama" => {
+                    Some((theme::chip("offline", ERR), TEXT, why.clone()))
+                }
+                Status::Offline(_) => None,
+                Status::NoKey => Some((
+                    theme::tag("no key", DIM),
+                    DIM,
+                    "/key to connect".to_string(),
                 )),
-                Status::Offline(why) if !p.spec.local || p.spec.id == "ollama" => line(&format!(
-                    "  {} {}  {}",
-                    theme::paint("●", ERR),
-                    theme::paint(&p.spec.name, TEXT),
-                    theme::paint(why, DIM)
-                )),
-                Status::Offline(_) => {}
-                Status::NoKey => line(&format!(
-                    "  {} {}  {}",
-                    theme::paint("○", FAINT),
-                    theme::paint(&p.spec.name, DIM),
-                    theme::paint("no key — /key to connect", DIM)
-                )),
-                Status::Unchecked => {}
+                Status::Unchecked => None,
+            };
+            if let Some((chip, name_c, note)) = row {
+                line(&format!(
+                    "  {chip} {}  {}",
+                    theme::paint(&p.spec.name, name_c),
+                    theme::paint(&note, DIM)
+                ));
             }
         }
         line("");
@@ -425,12 +426,12 @@ impl App {
         let mode_desc = match self.mode {
             Mode::Agent => format!(
                 "{}  {}",
-                theme::paint("agent", ACCENT),
+                theme::chip("agent", ACCENT),
                 theme::paint("tools on · asks before changing anything", DIM)
             ),
             Mode::Chat => format!(
                 "{}  {}",
-                theme::paint("chat", ACCENT2),
+                theme::chip("chat", ACCENT2),
                 theme::paint("plain conversation", DIM)
             ),
         };
@@ -449,10 +450,10 @@ impl App {
             line(&format!("  {}", theme::paint_bold("Get started", ACCENT)));
             let step = |n: &str, cmd: &str, desc: &str| {
                 line(&format!(
-                    "  {}  {}{}",
-                    theme::paint(n, ACCENT),
-                    theme::paint_bold(&format!("{cmd:<18}"), TEXT),
-                    theme::paint(desc, MUTED)
+                    "  {} {}{}",
+                    theme::tag(n, MUTED),
+                    theme::tag(&format!("{cmd:<16}"), ACCENT),
+                    theme::paint(&format!("  {desc}"), MUTED)
                 ));
             };
             step(
@@ -748,6 +749,7 @@ impl App {
             ("alt+enter · ctrl+j · \\", "new line"),
             ("tab · →", "complete command"),
             ("↑ ↓", "history / move between lines"),
+            ("ctrl+r · ctrl+y", "retry · copy last answer (empty prompt)"),
             ("ctrl+c", "cancel reply · clear line · exit (twice)"),
             (
                 "ctrl+w · ctrl+u · ctrl+k",
@@ -1349,5 +1351,6 @@ impl App {
         let mut m = Message::user(text);
         m.images = std::mem::take(&mut self.pending_images);
         self.history.push(m);
+        self.turn += 1;
     }
 }

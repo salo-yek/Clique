@@ -269,6 +269,20 @@ async fn main() -> ExitCode {
         };
         match input {
             Input::Eof => break,
+            Input::Shortcut(cmd) => {
+                app.editor.clear_submitted();
+                app.editor.placeholder = None;
+                match app.command(cmd).await {
+                    Flow::Quit => break,
+                    Flow::Continue => {}
+                    Flow::Turn => {
+                        if let Err(e) = agent::run_turn(&mut app).await {
+                            widgets::error(&format!("{e:#}"));
+                        }
+                        app.autosave();
+                    }
+                }
+            }
             Input::Interrupt => {
                 if last_interrupt.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
                     break;
@@ -301,7 +315,7 @@ async fn main() -> ExitCode {
                     let body = msg.trim_end();
                     app.editor.clear_submitted();
                     app.push_user(body);
-                    widgets::user_message(body);
+                    widgets::user_message(body, app.turn);
                     true
                 };
                 if run {

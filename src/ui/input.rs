@@ -21,6 +21,8 @@ pub enum Input {
     Line(String),
     Interrupt,
     Eof,
+    /// A key pressed on an empty prompt that runs a command (e.g. ctrl+r → /retry).
+    Shortcut(&'static str),
 }
 
 pub struct Editor {
@@ -99,20 +101,15 @@ impl Editor {
             return Vec::new();
         }
         let typed: String = st.buf.iter().collect();
-        let mut v: Vec<&Command> = self
+        let needle = typed.trim_start_matches('/');
+        let mut scored: Vec<(i32, usize, &'static Command)> = self
             .commands
             .iter()
-            .filter(|c| c.name.starts_with(&typed))
+            .enumerate()
+            .filter_map(|(i, c)| fuzzy_score(c.name, needle).map(|s| (s, i, c)))
             .collect();
-        if v.is_empty() {
-            let t = &typed[1..];
-            v = self
-                .commands
-                .iter()
-                .filter(|c| c.name.contains(t))
-                .collect();
-        }
-        v
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        scored.into_iter().map(|(_, _, c)| c).collect()
     }
 
     pub fn read(&mut self, prompt: &str, prompt_w: usize) -> io::Result<Input> {
@@ -186,6 +183,12 @@ impl Editor {
                 }
             }
             KeyCode::Char('j') if ctrl => insert(st, '\n'),
+            KeyCode::Char('r') if ctrl && st.buf.is_empty() => {
+                return Some(Input::Shortcut("/retry"));
+            }
+            KeyCode::Char('y') if ctrl && st.buf.is_empty() => {
+                return Some(Input::Shortcut("/copy"));
+            }
             KeyCode::Char('c') if ctrl => {
                 if st.buf.is_empty() {
                     return Some(Input::Interrupt);
@@ -367,6 +370,7 @@ impl Editor {
         let cont = " ".repeat(pw);
 
         let menu = if final_ { Vec::new() } else { self.matches(st) };
+        let needle = text.trim_start_matches('/').to_string();
         let sel = st.sel.min(menu.len().saturating_sub(1));
         let ghost = menu
             .get(sel)
@@ -426,11 +430,7 @@ impl Editor {
             } else {
                 " ".into()
             };
-            let name = if i == sel {
-                theme::paint_bold(c.name, ACCENT)
-            } else {
-                theme::paint(c.name, theme::TEXT)
-            };
+            let name = paint_name(c.name, &needle, i == sel);
             let pad = 12usize.saturating_sub(c.name.chars().count());
             let args = if c.args.is_empty() {
                 String::new()
@@ -486,6 +486,60 @@ impl Editor {
         st.rows_above = target.0;
         print_raw(&out);
     }
+}
+
+/// Positions of `needle`'s characters inside `name`, matched as a case-insensitive
+/// subsequence. `None` when `needle` isn't contained in that order.
+fn fuzzy_positions(name: &str, needle: &str) -> Option<Vec<usize>> {
+    if needle.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut want = needle.chars().peekable();
+    let mut out = Vec::new();
+    for (i, c) in name.chars().enumerate() {
+        if want.peek().is_some_and(|n| n.eq_ignore_ascii_case(&c)) {
+            out.push(i);
+            want.next();
+        }
+    }
+    want.peek().is_none().then_some(out)
+}
+
+/// Higher is better: prefixes first, then contiguous runs, then earlier matches.
+fn fuzzy_score(name: &str, needle: &str) -> Option<i32> {
+    let pos = fuzzy_positions(name, needle)?;
+    if needle.is_empty() {
+        return Some(0);
+    }
+    let mut score = 0i32;
+    if name
+        .trim_start_matches('/')
+        .to_lowercase()
+        .starts_with(&needle.to_lowercase())
+    {
+        score += 100;
+    }
+    score += pos.windows(2).filter(|w| w[1] == w[0] + 1).count() as i32 * 10;
+    score -= pos[0] as i32;
+    score -= name.chars().count() as i32 / 8;
+    Some(score)
+}
+
+/// A command name with the characters you typed highlighted.
+fn paint_name(name: &str, needle: &str, selected: bool) -> String {
+    let hits = fuzzy_positions(name, needle).unwrap_or_default();
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        let s = c.to_string();
+        if hits.contains(&i) {
+            out.push_str(&theme::paint_bold(&s, ACCENT));
+        } else if selected {
+            out.push_str(&theme::paint_bold(&s, theme::TEXT));
+        } else {
+            out.push_str(&theme::paint(&s, theme::TEXT));
+        }
+    }
+    out
 }
 
 /// First index of the visible window for a menu of `len` entries with `sel` selected.
@@ -650,7 +704,7 @@ mod tests {
         assert_eq!(cursor_line_col(&m), (1, 2));
     }
 
-    static CMDS: [Command; 3] = [
+    static CMDS: [Command; 4] = [
         Command {
             name: "/model",
             args: "[name]",
@@ -666,6 +720,11 @@ mod tests {
             args: "",
             desc: "",
         },
+        Command {
+            name: "/yolo",
+            args: "",
+            desc: "",
+        },
     ];
 
     #[test]
@@ -676,6 +735,16 @@ mod tests {
         assert_eq!(m, vec!["/model", "/mode"]);
         let s = st("/model x", 8);
         assert!(e.matches(&s).is_empty());
+    }
+
+    #[test]
+    fn menu_matches_fuzzy_subsequences() {
+        let e = Editor::new(None, &CMDS);
+        let s = st("/ylo", 4);
+        let m: Vec<_> = e.matches(&s).iter().map(|c| c.name).collect();
+        assert_eq!(m, vec!["/yolo"]);
+        assert_eq!(fuzzy_positions("/model", "mdl"), Some(vec![1, 3, 5]));
+        assert_eq!(fuzzy_positions("/model", "xyz"), None);
     }
 
     #[test]

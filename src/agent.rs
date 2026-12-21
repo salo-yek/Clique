@@ -134,7 +134,7 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
     let mut first_step = true;
 
     if !plain {
-        widgets::assistant_header(&label, false);
+        widgets::assistant_header(&label, app.turn, false);
     }
 
     let base_len = app.history.len();
@@ -419,7 +419,7 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
             return Ok(());
         }
         if !plain {
-            widgets::assistant_header(&label, true);
+            widgets::assistant_header(&label, app.turn, true);
         }
     }
     if step >= app.cfg.max_agent_steps {
@@ -434,7 +434,6 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
     app.stats.turns += 1;
     if !plain {
         widgets::footer(
-            &mid,
             total.input,
             total.output,
             turn_start.elapsed().as_secs_f32(),

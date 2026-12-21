@@ -1,4 +1,4 @@
-//! Reusable pieces of the interface: banner, status line, tool cards, permission prompt,
+//! Reusable pieces of the interface: banner, status line, tool rows, permission prompt,
 //! pickers and small message helpers.
 
 use super::theme::{
@@ -7,6 +7,9 @@ use super::theme::{
 use super::{emit, line};
 use crate::providers::{Caps, ModelInfo};
 use unicode_width::UnicodeWidthChar;
+
+/// Everything a turn writes sits on this margin, under its numbered header.
+const BODY: &str = "      ";
 
 pub fn ok(msg: &str) {
     line(&format!("  {} {}", theme::paint("✓", OK), msg));
@@ -37,27 +40,15 @@ pub fn kv(key: &str, value: &str) {
 
 pub fn section(title: &str) {
     line("");
-    line(&format!("  {}", theme::paint_bold(title, ACCENT)));
+    line(&format!("  {}", theme::tag(title, ACCENT)));
 }
 
 // ── visual language ─────────────────────────────────────────────────────────
 //
-// A quiet editorial look: a marker (▸) introduces a block, content sits on a
-// clean four-space margin with no vertical bars, and double/single rules separate
-// sections. Nothing is coloured with a gradient — each role owns exactly one
-// colour: you = sage, assistant = copper/ink, thinking = quiet copper.
-
-fn indent() -> String {
-    "    ".to_string()
-}
-
-pub fn head() -> String {
-    format!("  {} ", theme::paint("▸", ACCENT))
-}
-
-fn user_head() -> String {
-    format!("  {} ", theme::paint("▸", ACCENT2))
-}
+// "Index": every turn is a numbered entry. A turn number and a role chip open it,
+// a hairline rule closes the header, and the body sits on a clean margin — no
+// vertical bars anywhere. Tools are compact rows; code gets a tinted field; keys
+// are shown as chips wherever you can press them.
 
 pub fn rule_w() -> usize {
     super::term_width().saturating_sub(4).clamp(16, 96)
@@ -71,17 +62,31 @@ fn heavy_rule(n: usize) -> String {
     theme::paint(&"═".repeat(n), FAINT)
 }
 
+/// `  01 ` — the index of the turn, shared by the question and its answer.
+fn turn_chip(n: u32) -> String {
+    theme::tag(&format!("{n:02}"), MUTED)
+}
+
+/// Header line: gutter, turn chip, role chip, then a rule out to the margin.
+fn turn_header(n: u32, role: String) -> String {
+    let prefix = format!("  {} {role} ", turn_chip(n));
+    let tail = rule_w().saturating_sub(theme::visible_width(&prefix).saturating_sub(2));
+    if tail >= 8 {
+        format!("{prefix}{}", rule(tail))
+    } else {
+        prefix.trim_end().to_string()
+    }
+}
+
 pub fn banner() {
     line("");
     line(&format!(
-        "{}{}  {}",
-        head(),
-        theme::paint_bold("c l i q u e", ACCENT),
+        "  {}  {}",
+        theme::chip("c l i q u e", ACCENT),
         theme::paint(concat!("v", env!("CARGO_PKG_VERSION")), DIM)
     ));
     line(&format!(
-        "{}{}",
-        head(),
+        "  {}",
         theme::paint("AI gateway for local & cloud models", MUTED)
     ));
     line(&format!("  {}", heavy_rule(rule_w())));
@@ -128,7 +133,7 @@ pub fn fmt_tokens(n: u64) -> String {
     } else if n >= 1000 {
         format!("{:.1}k", n as f64 / 1000.0)
     } else {
-        n.to_string()
+        format!("{n}")
     }
 }
 
@@ -187,69 +192,67 @@ fn wrap_plain(text: &str, width: usize) -> Vec<String> {
     out
 }
 
-/// Echo a submitted user message as a sage-marked block.
-pub fn user_message(text: &str) {
-    let width = rule_w();
-    let label = format!("{}{}", user_head(), theme::paint_bold("you", ACCENT2));
-    let tail_w = width.saturating_sub(4);
-    if tail_w >= 8 {
-        line(&format!("{} {}", label, rule(tail_w)));
-    } else {
-        line(&label);
-    }
+/// Echo a submitted user message as a numbered entry.
+pub fn user_message(text: &str, turn: u32) {
+    line(&turn_header(turn, theme::chip("you", ACCENT2)));
+    let width = rule_w().saturating_sub(BODY.len() - 2);
     for l in wrap_plain(text, width) {
         if l.is_empty() {
             line("");
         } else {
-            line(&format!("    {}", theme::paint(&l, TEXT)));
+            line(&format!("{BODY}{}", theme::paint(&l, TEXT)));
         }
     }
 }
 
 /// Dim context line shown above each prompt, separated from the turn above by a rule.
 pub fn status_line(mode: &str, model: &str, cwd: &str, tokens: u64, images: usize, yolo: bool) {
-    let sep = theme::paint("   ", FAINT);
     let mode_c: Rgb = if mode == "agent" { ACCENT } else { ACCENT2 };
-    let mut parts = vec![
-        theme::paint(mode, mode_c),
+    let left = format!(
+        "  {} {}  {}",
+        theme::chip(mode, mode_c),
         theme::paint(model, MUTED),
-        theme::paint(cwd, DIM),
-    ];
-    if tokens > 0 {
-        parts.push(theme::paint(&format!("{} tok", fmt_tokens(tokens)), DIM));
-    }
+        theme::paint(cwd, DIM)
+    );
+    let mut right: Vec<String> = Vec::new();
     if images > 0 {
-        parts.push(theme::paint(
+        right.push(theme::paint(
             &format!("+{images} image{}", if images == 1 { "" } else { "s" }),
             theme::INFO,
         ));
     }
     if yolo {
-        parts.push(theme::paint("auto-approve", ERR));
+        right.push(theme::paint("auto-approve", ERR));
+    }
+    if tokens > 0 {
+        right.push(theme::paint(&format!("{} tok", fmt_tokens(tokens)), DIM));
     }
     line("");
     line(&format!("  {}", rule(rule_w())));
-    line(&format!("{}{}", head(), parts.join(&sep)));
+    line(&spread(&left, &right.join(&theme::paint(" · ", FAINT))));
 }
 
-/// Opening line of an assistant turn. Follow-up steps within the same turn are dimmer so
+/// Left text at its own indent, right text flush to the margin.
+fn spread(left: &str, right: &str) -> String {
+    if right.is_empty() {
+        return left.to_string();
+    }
+    let target = 2 + rule_w();
+    let (lw, rw) = (theme::visible_width(left), theme::visible_width(right));
+    let pad = target.saturating_sub(lw + rw).max(2);
+    format!("{left}{}{right}", " ".repeat(pad))
+}
+
+/// Opening line of an assistant turn. Follow-up steps within the same turn are quieter so
 /// the first header stays the anchor.
-pub fn assistant_header(label: &str, continuation: bool) {
+pub fn assistant_header(label: &str, turn: u32, continuation: bool) {
     line("");
-    let width = rule_w();
-    let label_w = theme::visible_width(label);
-    let tail_w = width.saturating_sub(label_w + 1);
-    let tail = if tail_w >= 8 {
-        format!(" {}", rule(tail_w))
+    let role = if continuation {
+        theme::tag(label, MUTED)
     } else {
-        String::new()
+        theme::chip(label, ACCENT)
     };
-    let name = if continuation {
-        theme::paint(label, MUTED)
-    } else {
-        theme::paint_bold(label, TEXT)
-    };
-    line(&format!("{}{name}{tail}", head()));
+    line(&turn_header(turn, role));
 }
 
 fn words_phrase(chars: usize) -> String {
@@ -257,38 +260,30 @@ fn words_phrase(chars: usize) -> String {
     format!("~{} words", fmt_tokens(words as u64))
 }
 
-/// Compact one-line summary shown when thought text is hidden.
-pub fn thought_summary(secs: f32, chars: usize) {
-    line(&format!(
-        "{}{} {}",
-        indent(),
-        theme::paint("✻", ACCENT),
+fn thought_line(secs: f32, chars: usize) -> String {
+    format!(
+        "{BODY}{} {}",
+        theme::paint("✦", THINK_LINE),
         theme::paint_italic(
             &format!("thought for {secs:.1}s · {}", words_phrase(chars)),
             DIM
         )
-    ));
+    )
+}
+
+/// Compact one-line summary shown when thought text is hidden.
+pub fn thought_summary(secs: f32, chars: usize) {
+    line(&thought_line(secs, chars));
 }
 
 /// Opening line of the expanded thinking block.
 pub fn thinking_start() {
-    line(&format!(
-        "  {} {}",
-        theme::paint("✻", ACCENT),
-        theme::paint_italic("thinking", MUTED)
-    ));
+    line(&format!("{BODY}{}", theme::tag("thinking", THINK_LINE)));
 }
 
 /// Closing caption under the expanded thinking block.
 pub fn thinking_end(secs: f32, chars: usize) {
-    line(&format!(
-        "  {} {}",
-        theme::paint("╵", THINK_LINE),
-        theme::paint_italic(
-            &format!("thought for {secs:.1}s · {}", words_phrase(chars)),
-            DIM
-        )
-    ));
+    line(&thought_line(secs, chars));
 }
 
 pub fn tool_start(name: &str, cat: crate::tools::Category, desc: &str) {
@@ -296,8 +291,7 @@ pub fn tool_start(name: &str, cat: crate::tools::Category, desc: &str) {
     let width = super::term_width();
     let d = theme::truncate(desc, width.saturating_sub(name.len() + 12).max(10));
     line(&format!(
-        "{}{} {} {}",
-        indent(),
+        "{BODY}{} {}  {}",
         theme::paint("◆", c),
         theme::paint_bold(name, c),
         theme::paint(&d, MUTED)
@@ -323,10 +317,8 @@ pub fn tool_end(ok_: bool, summary: &str, ms: u128) {
         theme::paint(&s, ERR)
     };
     line(&format!(
-        "{}  {} {mark} {body} {}",
-        indent(),
-        theme::paint("└", FAINT),
-        theme::paint(&t, FAINT)
+        "{BODY}  {mark} {body} {}",
+        theme::paint(&format!("· {t}"), FAINT)
     ));
 }
 
@@ -334,15 +326,24 @@ pub fn shell_line(text: &str, is_err: bool) {
     let width = super::term_width();
     let t = theme::truncate(text, width.saturating_sub(12).max(10));
     let c = if is_err {
-        theme::Rgb(203, 120, 120)
+        theme::Rgb(240, 118, 138)
     } else {
         DIM
     };
-    line(&format!("        {}", theme::paint(&t, c)));
+    line(&format!("{BODY}    {}", theme::paint(&t, c)));
 }
 
-pub fn footer(model: &str, input: u64, output: u64, secs: f32, gen_secs: f32) {
-    let mut parts = vec![model.to_string()];
+/// What you can do next, and what the turn cost.
+pub fn footer(input: u64, output: u64, secs: f32, gen_secs: f32) {
+    let key =
+        |k: &str, label: &str| format!("{} {}", theme::tag(k, MUTED), theme::paint(label, MUTED));
+    let left = format!(
+        "{BODY}{}  {}  {}",
+        key("ctrl+r", "retry"),
+        key("ctrl+y", "copy"),
+        key("/undo", "undo")
+    );
+    let mut parts = Vec::new();
     if input > 0 || output > 0 {
         parts.push(format!("{} in", fmt_tokens(input)));
         parts.push(format!("{} out", fmt_tokens(output)));
@@ -352,12 +353,7 @@ pub fn footer(model: &str, input: u64, output: u64, secs: f32, gen_secs: f32) {
     }
     parts.push(format!("{secs:.1}s"));
     line("");
-    line(&format!("  {}", rule(rule_w())));
-    line(&format!(
-        "  {} {}",
-        theme::paint("·", FAINT),
-        theme::paint(&parts.join(" · "), DIM)
-    ));
+    line(&spread(&left, &theme::paint(&parts.join(" · "), DIM)));
 }
 
 pub struct PermissionView<'a> {
@@ -372,54 +368,45 @@ pub struct PermissionView<'a> {
 /// Returns 'y' once, 's' session, 'a' always, 'n' deny, 'N' never, None = stop the turn.
 pub fn permission(v: &PermissionView) -> Option<char> {
     let c = theme::category_color(v.category);
-    let width = super::term_width().saturating_sub(4).clamp(24, 96);
-    let tail = width.saturating_sub(12);
+    let target = 2 + super::term_width().saturating_sub(4).clamp(24, 96);
+    let head = format!(
+        "  {} {}",
+        theme::chip("allow?", WARN),
+        theme::paint_bold(v.tool, c)
+    );
+    let tail = target.saturating_sub(theme::visible_width(&head) + 1);
     line("");
-    line(&format!(
-        "  {} {} {}",
-        theme::paint("▸", WARN),
-        theme::paint_bold("allow?", WARN),
-        rule(tail)
-    ));
-    line(&format!(
-        "    {} {}",
-        theme::paint_bold(v.tool, c),
-        theme::paint(&format!("· {}", v.category.name()), DIM)
-    ));
+    line(&format!("{head} {}", rule(tail)));
     for l in v.what.lines().take(6) {
         line(&format!(
-            "    {}",
-            theme::truncate(l, width.saturating_sub(8))
+            "{BODY}{}",
+            theme::truncate(l, target.saturating_sub(BODY.len() + 2))
         ));
     }
     for d in &v.detail {
-        line(&format!("    {d}"));
+        line(&format!("{BODY}{d}"));
     }
     if v.outside_cwd {
         line(&format!(
-            "    {} {}",
+            "{BODY}{} {}",
             theme::paint("!", WARN),
             theme::paint("outside the working directory", WARN)
         ));
     }
     let key = |k: &str, label: &str, col: Rgb| {
-        format!(
-            "{} {}",
-            theme::paint_bold(k, col),
-            theme::paint(label, MUTED)
-        )
+        format!("{} {}", theme::tag(k, col), theme::paint(label, MUTED))
     };
     let keys = [
         key("y", "yes", OK),
-        key("s", "this session", OK),
+        key("s", "session", OK),
         key("a", "always", OK),
         key("n", "no", ERR),
         key("N", "never", ERR),
         key("esc", "stop", DIM),
     ]
-    .join(&theme::paint("  ", FAINT));
-    emit(&format!("    {keys} "));
-    let keys_w = 4 + theme::visible_width(&keys);
+    .join("  ");
+    emit(&format!("{BODY}{keys} "));
+    let keys_w = BODY.len() + theme::visible_width(&keys);
     let choice = super::input::read_choice(&['y', 's', 'a', 'n', 'N', '\n']);
     let (mark, label, col) = match choice {
         Some('s') => ("✓", "allowed for this session", OK),
@@ -436,7 +423,7 @@ pub fn permission(v: &PermissionView) -> Option<char> {
         emit("\n");
     }
     line(&format!(
-        "    {} {}",
+        "{BODY}{} {}",
         theme::paint(mark, col),
         theme::paint(label, DIM)
     ));
@@ -494,7 +481,7 @@ pub fn init_inquire() {
     };
     let mut rc = RenderConfig::default_colored();
     if theme::enabled() {
-        rc.prompt_prefix = Styled::new("▸").with_fg(rgb(ACCENT));
+        rc.prompt_prefix = Styled::new("❯").with_fg(rgb(ACCENT));
         rc.answered_prompt_prefix = Styled::new("✓").with_fg(rgb(OK));
         rc.highlighted_option_prefix = Styled::new("❯").with_fg(rgb(ACCENT));
         rc.scroll_up_prefix = Styled::new("↑").with_fg(rgb(DIM));
@@ -614,5 +601,13 @@ mod tests {
         assert_eq!(fmt_tokens(1234), "1.2k");
         assert_eq!(fmt_tokens(45_000), "45k");
         assert_eq!(fmt_tokens(12), "12");
+    }
+
+    #[test]
+    fn turns_are_numbered() {
+        theme::init(true);
+        let head = turn_header(7, theme::chip("you", ACCENT2));
+        assert!(head.starts_with("   07   you"), "{head:?}");
+        assert!(!head.contains('▌'));
     }
 }

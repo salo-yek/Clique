@@ -8,7 +8,9 @@
 //! Control characters (including ESC) from the model are dropped so model output can't
 //! drive the terminal.
 
-use super::theme::{self, ACCENT, ACCENT2, CODE, DIM, FAINT, INLINE_CODE, MUTED, TEXT, THINK_TEXT};
+use super::theme::{
+    self, ACCENT, ACCENT2, CODE, DIM, FAINT, FIELD, INLINE_CODE, MUTED, TEXT, THINK_TEXT,
+};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -69,8 +71,8 @@ impl Markdown {
     }
 
     fn with_margin(width: usize, reasoning: bool) -> Self {
-        let margin = "    ".to_string();
-        let margin_w = 4;
+        let margin = "      ".to_string();
+        let margin_w = 6;
         Markdown {
             width: width.max(margin_w + 10),
             margin,
@@ -138,13 +140,7 @@ impl Markdown {
                 self.try_decide(false);
             }
             Mode::Inline => self.inline_char(ch),
-            Mode::Code => {
-                if ch == '\t' {
-                    self.out.push_str("    ");
-                } else {
-                    self.out.push(ch);
-                }
-            }
+            Mode::Code => self.code_char(ch),
             Mode::Buffer => {
                 self.raw.push(ch);
                 if self.raw.len() > 8000 {
@@ -354,15 +350,51 @@ impl Markdown {
         self.started = true;
         self.blank_run = 0;
         let content = std::mem::take(&mut self.raw).replace('\t', "    ");
-        self.out
-            .push_str(&format!("{}  {}", self.margin, theme::fg(CODE)));
-        self.out.push_str(&content);
+        self.out.push_str(&format!(
+            "{}{}  {}",
+            self.margin,
+            theme::bg(FIELD),
+            theme::fg(CODE)
+        ));
+        self.col = self.margin_w + 2;
+        for c in content.chars() {
+            self.code_char(c);
+        }
         self.mode = Mode::Code;
     }
 
+    /// One character of code, opening a new field row when the line is full.
+    fn code_char(&mut self, c: char) {
+        let w = if c == '\t' { 4 } else { c.width().unwrap_or(0) };
+        if self.col + w > self.width && self.col > self.margin_w + 2 {
+            self.out.push_str(theme::reset());
+            self.out.push('\n');
+            self.out.push_str(&format!(
+                "{}{}  {}",
+                self.margin,
+                theme::bg(FIELD),
+                theme::fg(CODE)
+            ));
+            self.col = self.margin_w + 2;
+        }
+        if c == '\t' {
+            self.out.push_str("    ");
+        } else {
+            self.out.push(c);
+        }
+        self.col += w;
+    }
+
+    /// Fill the rest of a code line with the field colour and close it.
+    fn end_code_line(&mut self) {
+        let pad = self.width.saturating_sub(self.col);
+        self.out.push_str(&" ".repeat(pad));
+        self.out.push_str(theme::reset());
+        self.out.push('\n');
+        self.col = 0;
+    }
+
     fn close_code(&mut self) {
-        self.out
-            .push_str(&format!("{}{}\n", self.margin, theme::paint("╰─", FAINT)));
         self.in_code = false;
     }
 
@@ -381,10 +413,7 @@ impl Markdown {
                 self.out.push_str(theme::reset());
                 self.out.push('\n');
             }
-            Mode::Code => {
-                self.out.push_str(theme::reset());
-                self.out.push('\n');
-            }
+            Mode::Code => self.end_code_line(),
             Mode::Buffer => self.finish_buffer_line(),
             Mode::Undecided => {}
         }
@@ -406,7 +435,14 @@ impl Markdown {
 
     fn blank_line(&mut self) {
         if self.in_code {
-            self.out.push('\n');
+            let pad = self.width.saturating_sub(self.margin_w);
+            self.out.push_str(&format!(
+                "{}{}{}{}\n",
+                self.margin,
+                theme::bg(FIELD),
+                " ".repeat(pad),
+                theme::reset()
+            ));
             return;
         }
         self.flush_table();
@@ -427,24 +463,30 @@ impl Markdown {
                 } else {
                     self.raw = raw;
                     self.start_code_line();
-                    self.out.push_str(theme::reset());
-                    self.out.push('\n');
+                    self.end_code_line();
                 }
             } else {
                 self.flush_table();
                 self.started = true;
                 self.blank_run = 0;
                 let lang = t.trim_start_matches(['`', '~']).trim();
-                let label = if lang.is_empty() {
+                let tag = if lang.is_empty() {
                     String::new()
                 } else {
-                    format!(" {}", theme::paint(lang, MUTED))
+                    theme::tag(lang, MUTED)
                 };
-                self.out.push_str(&format!(
-                    "{}{}{label}\n",
-                    self.margin,
-                    theme::paint("╭─", FAINT)
-                ));
+                let used = self.margin_w + theme::visible_width(&tag) + 1;
+                let w = self.width.saturating_sub(used).min(80);
+                let head = if tag.is_empty() {
+                    format!("{}{}\n", self.margin, theme::paint(&"─".repeat(w), FAINT))
+                } else {
+                    format!(
+                        "{}{tag} {}\n",
+                        self.margin,
+                        theme::paint(&"─".repeat(w), FAINT)
+                    )
+                };
+                self.out.push_str(&head);
                 self.in_code = true;
             }
             return;
@@ -813,10 +855,10 @@ mod tests {
         assert!(out.contains("• one"));
         assert!(out.contains("☑ done"));
         assert!(out.contains("1. first"));
-        assert!(out.contains("╭─ rust"));
-        assert!(out.contains("      fn main() {}"));
-        assert!(out.contains("╰─"));
+        assert!(out.contains(" rust "));
+        assert!(out.contains("        fn main() {}"));
         assert!(!out.contains('│'));
+        assert!(!out.contains('╭'));
         assert!(out.contains("after code end"));
     }
 
@@ -859,9 +901,9 @@ mod tests {
             s.push_str(&md.push(c));
         }
         s.push_str(&md.finish());
-        assert!(s.contains("    Plan"), "{s}");
-        assert!(s.contains("    • check a and b"), "{s}");
-        assert!(s.lines().all(|l| l.is_empty() || l.starts_with("    ")));
+        assert!(s.contains("      Plan"), "{s}");
+        assert!(s.contains("      • check a and b"), "{s}");
+        assert!(s.lines().all(|l| l.is_empty() || l.starts_with("      ")));
         assert!(!s.contains('┊'));
     }
 

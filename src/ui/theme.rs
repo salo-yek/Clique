@@ -8,22 +8,27 @@ use std::sync::atomic::{AtomicU8, Ordering};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
-// "Ledger" palette — warm ink, copper and sage. One accent per role, no gradients.
-pub const ACCENT: Rgb = Rgb(217, 142, 74); // copper
-pub const ACCENT2: Rgb = Rgb(111, 174, 158); // sage
-pub const PINK: Rgb = Rgb(201, 122, 133); // rose
-pub const TEXT: Rgb = Rgb(228, 224, 214); // bone
-pub const MUTED: Rgb = Rgb(168, 162, 150);
-pub const DIM: Rgb = Rgb(124, 119, 109);
-pub const FAINT: Rgb = Rgb(87, 83, 75);
-pub const OK: Rgb = Rgb(143, 191, 127); // moss
-pub const WARN: Rgb = Rgb(217, 180, 90); // ochre
-pub const ERR: Rgb = Rgb(217, 115, 106); // brick
-pub const INFO: Rgb = Rgb(127, 163, 201); // slate
-pub const CODE: Rgb = Rgb(214, 209, 196);
-pub const INLINE_CODE: Rgb = Rgb(224, 183, 126);
-pub const THINK_LINE: Rgb = Rgb(156, 114, 76); // muted copper for reasoning accents
-pub const THINK_TEXT: Rgb = Rgb(143, 137, 125); // quiet ink for reasoning
+// "Index" palette — bone ink on dark, with one bright accent per role:
+// amber for you, sky for the model, and calm semantic colours for state.
+pub const ACCENT: Rgb = Rgb(124, 199, 247); // sky — the model
+pub const ACCENT2: Rgb = Rgb(242, 178, 92); // amber — you
+pub const PINK: Rgb = Rgb(229, 143, 176); // rose
+pub const TEXT: Rgb = Rgb(231, 227, 218); // bone
+pub const MUTED: Rgb = Rgb(160, 154, 142);
+pub const DIM: Rgb = Rgb(122, 117, 107);
+pub const FAINT: Rgb = Rgb(74, 70, 63);
+pub const OK: Rgb = Rgb(143, 209, 138); // moss
+pub const WARN: Rgb = Rgb(232, 194, 106); // ochre
+pub const ERR: Rgb = Rgb(240, 118, 138); // brick
+pub const INFO: Rgb = Rgb(138, 168, 245); // slate
+pub const CODE: Rgb = Rgb(217, 212, 200);
+pub const INLINE_CODE: Rgb = Rgb(242, 178, 92);
+pub const THINK_TEXT: Rgb = Rgb(143, 138, 128); // quiet ink for reasoning
+pub const THINK_LINE: Rgb = Rgb(196, 150, 96); // muted amber for reasoning accents
+/// Field behind code blocks and chips.
+pub const FIELD: Rgb = Rgb(38, 36, 32);
+/// Ink used on top of coloured chips.
+pub const CHIP_INK: Rgb = Rgb(22, 20, 18);
 
 /// 0 = none, 1 = 256 colours, 2 = truecolor
 static LEVEL: AtomicU8 = AtomicU8::new(2);
@@ -132,6 +137,32 @@ pub fn paint_italic(text: &str, c: Rgb) -> String {
         return text.to_string();
     }
     format!("{}{}{text}{}", italic(), fg(c), reset())
+}
+
+pub fn bg(c: Rgb) -> String {
+    match LEVEL.load(Ordering::Relaxed) {
+        0 => String::new(),
+        1 => format!("\x1b[48;5;{}m", to_256(c)),
+        _ => format!("\x1b[48;2;{};{};{}m", c.0, c.1, c.2),
+    }
+}
+
+/// Text on a coloured field: dark ink over `c`, with a space of padding each side.
+pub fn chip(label: &str, c: Rgb) -> String {
+    let text = format!(" {label} ");
+    if !enabled() {
+        return text;
+    }
+    format!("{}{}{text}{}", bg(c), fg(CHIP_INK), reset())
+}
+
+/// Text on a quiet field: `c` ink over the neutral field colour.
+pub fn tag(label: &str, c: Rgb) -> String {
+    let text = format!(" {label} ");
+    if !enabled() {
+        return text;
+    }
+    format!("{}{}{text}{}", bg(FIELD), fg(c), reset())
 }
 
 pub fn category_color(cat: crate::tools::Category) -> Rgb {
