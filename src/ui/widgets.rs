@@ -8,8 +8,8 @@ use super::{emit, line};
 use crate::providers::{Caps, ModelInfo};
 use unicode_width::UnicodeWidthChar;
 
-/// Everything a turn writes sits on this margin, under its numbered header.
-const BODY: &str = "      ";
+/// Everything a turn writes sits on this margin, under its marker.
+const BODY: &str = "    ";
 
 pub fn ok(msg: &str) {
     line(&format!("  {} {}", theme::paint("✓", OK), msg));
@@ -59,10 +59,10 @@ pub fn keys_hint(pairs: &[(&str, &str)]) -> String {
 
 // ── visual language ─────────────────────────────────────────────────────────
 //
-// "Index": every turn is a numbered entry. A turn number and a role chip open it,
-// a hairline rule closes the header, and the body sits on a clean margin — no
-// vertical bars anywhere. Tools are compact rows; code gets a tinted field; keys
-// are shown as chips wherever you can press them.
+// A quiet, marker-led transcript. The block wordmark opens the session; every
+// assistant step and tool call is marked with a dot, tool output hangs off a
+// corner glyph, the user speaks from a tinted block, and keys are shown as
+// bold caps. No vertical bars anywhere.
 
 pub fn rule_w() -> usize {
     super::term_width().saturating_sub(4).clamp(16, 96)
@@ -72,38 +72,18 @@ pub fn rule(n: usize) -> String {
     theme::paint(&"─".repeat(n), FAINT)
 }
 
-fn heavy_rule(n: usize) -> String {
-    theme::paint(&"═".repeat(n), FAINT)
-}
-
-/// `  01 ` — the index of the turn, shared by the question and its answer.
-fn turn_chip(n: u32) -> String {
-    theme::paint(&format!("{n:02}"), DIM)
-}
-
-/// Header line: gutter, turn chip, role chip, then a rule out to the margin.
-fn turn_header(n: u32, role: String) -> String {
-    let prefix = format!("  {}  {role} ", turn_chip(n));
-    let tail = rule_w().saturating_sub(theme::visible_width(&prefix).saturating_sub(2));
-    if tail >= 8 {
-        format!("{prefix}{}", rule(tail))
-    } else {
-        prefix.trim_end().to_string()
-    }
-}
-
 pub fn banner() {
     line("");
     line(&format!(
-        "  {}  {}",
-        theme::chip("c l i q u e", ACCENT),
-        theme::paint(concat!("v", env!("CARGO_PKG_VERSION")), DIM)
+        "  {}  {}   {}",
+        theme::paint_bold("❯", ACCENT2),
+        theme::paint_bold("C L I Q U E", ACCENT),
+        theme::paint(concat!("v", env!("CARGO_PKG_VERSION")), FAINT)
     ));
     line(&format!(
-        "  {}",
-        theme::paint("AI gateway for local & cloud models", MUTED)
+        "     {}",
+        theme::paint("one prompt for every model", MUTED)
     ));
-    line(&format!("  {}", heavy_rule(rule_w())));
     line("");
 }
 
@@ -206,16 +186,22 @@ fn wrap_plain(text: &str, width: usize) -> Vec<String> {
     out
 }
 
-/// Echo a submitted user message as a numbered entry.
-pub fn user_message(text: &str, turn: u32) {
-    line(&turn_header(turn, theme::chip("you", ACCENT2)));
-    let width = rule_w().saturating_sub(BODY.len() - 2);
-    for l in wrap_plain(text, width) {
-        if l.is_empty() {
-            line("");
-        } else {
-            line(&format!("{BODY}{}", theme::paint(&l, TEXT)));
-        }
+/// Echo a submitted user message as a tinted block led by a chevron.
+pub fn user_message(text: &str) {
+    line("");
+    let row_w = rule_w();
+    let inner = row_w.saturating_sub(4);
+    for (i, l) in wrap_plain(text, inner).iter().enumerate() {
+        let marker = if i == 0 { "› " } else { "  " };
+        let pad = row_w.saturating_sub(2 + theme::visible_width(l));
+        let bg = theme::bg(theme::FIELD);
+        let fg = theme::fg(TEXT);
+        let reset = theme::reset();
+        line(&format!(
+            "  {bg}{}{marker}{fg}{l}{}{reset}",
+            theme::fg(ACCENT2),
+            " ".repeat(pad),
+        ));
     }
 }
 
@@ -258,16 +244,23 @@ fn spread(left: &str, right: &str) -> String {
     format!("{left}{}{right}", " ".repeat(pad))
 }
 
-/// Opening line of an assistant turn. Follow-up steps within the same turn are quieter so
-/// the first header stays the anchor.
-pub fn assistant_header(label: &str, turn: u32, continuation: bool) {
+/// Opening line of an assistant step: a dot and the model name. Follow-up steps
+/// after a tool call are quieter so the first marker stays the anchor.
+pub fn assistant_header(label: &str, continuation: bool) {
     line("");
-    let role = if continuation {
-        theme::tag(label, MUTED)
+    if continuation {
+        line(&format!(
+            "  {} {}",
+            theme::paint("⏺", FAINT),
+            theme::paint(label, DIM)
+        ));
     } else {
-        theme::chip(label, ACCENT)
-    };
-    line(&turn_header(turn, role));
+        line(&format!(
+            "  {} {}",
+            theme::paint("⏺", ACCENT),
+            theme::chip(label, ACCENT)
+        ));
+    }
 }
 
 fn words_phrase(chars: usize) -> String {
@@ -306,19 +299,14 @@ pub fn tool_start(name: &str, cat: crate::tools::Category, desc: &str) {
     let width = super::term_width();
     let d = theme::truncate(desc, width.saturating_sub(name.len() + 12).max(10));
     line(&format!(
-        "{BODY}{} {}  {}",
-        theme::paint("◆", c),
+        "  {} {}  {}",
+        theme::paint("⏺", c),
         theme::paint_bold(name, c),
         theme::paint(&d, MUTED)
     ));
 }
 
 pub fn tool_end(ok_: bool, summary: &str, ms: u128) {
-    let mark = if ok_ {
-        theme::paint("✓", OK)
-    } else {
-        theme::paint("✗", ERR)
-    };
     let t = if ms >= 1000 {
         format!("{:.1}s", ms as f64 / 1000.0)
     } else {
@@ -329,10 +317,11 @@ pub fn tool_end(ok_: bool, summary: &str, ms: u128) {
     let body = if ok_ {
         theme::paint(&s, MUTED)
     } else {
-        theme::paint(&s, ERR)
+        theme::paint(&format!("✗ {s}"), ERR)
     };
     line(&format!(
-        "{BODY}  {mark} {body} {}",
+        "{BODY}  {} {body} {}",
+        theme::paint("⎿", FAINT),
         theme::paint(&format!("· {t}"), FAINT)
     ));
 }
@@ -345,7 +334,7 @@ pub fn shell_line(text: &str, is_err: bool) {
     } else {
         DIM
     };
-    line(&format!("{BODY}    {}", theme::paint(&t, c)));
+    line(&format!("{BODY}  {}", theme::paint(&t, c)));
 }
 
 /// What you can do next, and what the turn cost.
@@ -375,19 +364,11 @@ pub struct PermissionView<'a> {
     pub outside_cwd: bool,
 }
 
-/// Draw the permission card and read one key.
+/// Draw the permission prompt and read one choice.
 /// Returns 'y' once, 's' session, 'a' always, 'n' deny, 'N' never, None = stop the turn.
 pub fn permission(v: &PermissionView) -> Option<char> {
     let c = theme::category_color(v.category);
-    let target = 2 + super::term_width().saturating_sub(4).clamp(24, 96);
-    let head = format!(
-        "  {} {}",
-        theme::chip("allow?", WARN),
-        theme::paint_bold(v.tool, c)
-    );
-    let tail = target.saturating_sub(theme::visible_width(&head) + 1);
-    line("");
-    line(&format!("{head} {}", rule(tail)));
+    let target = 2 + rule_w();
     let verb = match v.category {
         crate::tools::Category::Write => "change a file",
         crate::tools::Category::Delete => "delete a file",
@@ -397,17 +378,18 @@ pub fn permission(v: &PermissionView) -> Option<char> {
         crate::tools::Category::System => "inspect the system",
         crate::tools::Category::Compute => "compute something",
     };
-    line(&format!(
-        "{BODY}{}",
-        theme::paint(
-            &format!("Clique wants to {verb} — check the details below."),
-            MUTED
-        )
-    ));
+    let head = format!(
+        "  {} {}  {}",
+        theme::paint("⏺", WARN),
+        theme::paint_bold("Allow", WARN),
+        theme::paint_bold(v.tool, c)
+    );
+    line("");
+    line(&spread(&head, &theme::paint(verb, DIM)));
     for l in v.what.lines().take(6) {
         line(&format!(
             "{BODY}{}",
-            theme::truncate(l, target.saturating_sub(BODY.len() + 2))
+            theme::truncate(l, target.saturating_sub(4))
         ));
     }
     for d in &v.detail {
@@ -420,21 +402,18 @@ pub fn permission(v: &PermissionView) -> Option<char> {
             theme::paint("outside the working directory", WARN)
         ));
     }
-    let key = |k: &str, label: &str, col: Rgb| {
-        format!("{} {}", theme::chip(k, col), theme::paint(label, MUTED))
-    };
-    let keys = [
-        key("y", "allow once", OK),
-        key("s", "allow for this session", OK),
-        key("a", "always allow", OK),
-        key("n", "deny", ERR),
-        key("N", "never ask", ERR),
-        key("esc", "stop", DIM),
-    ]
-    .join("   ");
-    emit(&format!("{BODY}{keys} "));
-    let keys_w = BODY.len() + theme::visible_width(&keys);
-    let choice = super::input::read_choice(&['y', 's', 'a', 'n', 'N', '\n']);
+    let options: [(char, &str, Rgb); 6] = [
+        ('y', "allow once", OK),
+        ('s', "allow for this session", OK),
+        ('a', "always allow", OK),
+        ('n', "deny", ERR),
+        ('N', "never ask", ERR),
+        ('\x1b', "stop this turn", DIM),
+    ];
+    let choice = choose_option(&options).and_then(|i| {
+        let k = options[i].0;
+        (k != '\x1b').then_some(k)
+    });
     let (mark, label, col) = match choice {
         Some('s') => ("✓", "allowed for this session", OK),
         Some('a') => ("✓", "always allowed", OK),
@@ -443,19 +422,91 @@ pub fn permission(v: &PermissionView) -> Option<char> {
         Some(_) => ("✓", "approved", OK),
         None => ("·", "stopped", DIM),
     };
-    // Erase the key hints when they fit on one row; narrow terminals keep them.
-    if keys_w <= super::term_width() {
-        emit("\r\x1b[2K");
-    } else {
-        emit("\n");
-    }
     line(&format!(
         "{BODY}{} {}",
         theme::paint(mark, col),
         theme::paint(label, DIM)
     ));
     line("");
-    choice.map(|c| if c == '\n' { 'y' } else { c })
+    choice
+}
+
+/// Arrow-key chooser: ↑↓ move, enter confirm, esc stop. Returns the selected index.
+fn choose_option(options: &[(char, &str, Rgb)]) -> Option<usize> {
+    use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+    use crossterm::terminal;
+    if terminal::enable_raw_mode().is_err() {
+        return None;
+    }
+    let row_w = rule_w().saturating_sub(2);
+    let draw = |sel: usize| {
+        let mut out = format!(
+            "{BODY}{}\r\n",
+            theme::paint("↑↓ choose · enter confirm · esc stop", DIM)
+        );
+        for (i, (k, label, col)) in options.iter().enumerate() {
+            let key = if *k == '\x1b' {
+                "esc".to_string()
+            } else {
+                k.to_string()
+            };
+            let key_pad = " ".repeat(3usize.saturating_sub(key.chars().count()));
+            if i == sel {
+                let plain_len = 2 + 3 + 1 + label.chars().count();
+                let pad = row_w.saturating_sub(plain_len);
+                let bg = theme::bg(theme::SELECT);
+                let fg_acc = theme::fg(ACCENT);
+                let fg_key = theme::fg(*col);
+                let fg_text = theme::fg(TEXT);
+                let reset = theme::reset();
+                out.push_str(&format!(
+                    "{BODY}{bg}{fg_acc}❯ {fg_key}{}{key}{key_pad} {fg_text}{label}{}{reset}\r\n",
+                    theme::bold(),
+                    " ".repeat(pad),
+                ));
+            } else {
+                out.push_str(&format!(
+                    "{BODY}  {}{} {}\r\n",
+                    theme::chip(&key, *col),
+                    key_pad,
+                    theme::paint(label, MUTED)
+                ));
+            }
+        }
+        out
+    };
+    let mut sel = 0usize;
+    emit(&draw(sel));
+    let res = loop {
+        match event::read() {
+            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => {
+                match k.code {
+                    KeyCode::Up | KeyCode::Left => {
+                        sel = if sel == 0 { options.len() - 1 } else { sel - 1 };
+                    }
+                    KeyCode::Down | KeyCode::Right => sel = (sel + 1) % options.len(),
+                    KeyCode::Enter => break Some(sel),
+                    KeyCode::Esc => break None,
+                    KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                        break None
+                    }
+                    KeyCode::Char(c) => {
+                        if let Some(i) = options.iter().position(|(k, _, _)| *k == c) {
+                            break Some(i);
+                        }
+                        continue;
+                    }
+                    _ => continue,
+                }
+                emit(&format!("\x1b[{}A\x1b[J{}", options.len() + 1, draw(sel)));
+            }
+            Ok(_) => {}
+            Err(_) => break None,
+        }
+    };
+    let _ = terminal::disable_raw_mode();
+    emit(&format!("\x1b[{}A\x1b[J", options.len() + 1));
+    res
 }
 
 /// Diff-style preview lines for write/edit permission cards.
@@ -631,10 +682,9 @@ mod tests {
     }
 
     #[test]
-    fn turns_are_numbered() {
-        theme::init(true);
-        let head = turn_header(7, theme::chip("you", ACCENT2));
-        assert!(head.starts_with("  07  you"), "{head:?}");
-        assert!(!head.contains('▌'));
+    fn transcript_avoids_vertical_bars() {
+        assert!(!BODY.contains('│'));
+        assert!(!BODY.contains('▌'));
+        assert!(!BODY.contains('|'));
     }
 }

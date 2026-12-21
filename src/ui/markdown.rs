@@ -71,8 +71,8 @@ impl Markdown {
     }
 
     fn with_margin(width: usize, reasoning: bool) -> Self {
-        let margin = "      ".to_string();
-        let margin_w = 6;
+        let margin = "    ".to_string();
+        let margin_w = 4;
         Markdown {
             width: width.max(margin_w + 10),
             margin,
@@ -856,7 +856,7 @@ mod tests {
         assert!(out.contains("☑ done"));
         assert!(out.contains("1. first"));
         assert!(out.contains(" rust "));
-        assert!(out.contains("        fn main() {}"));
+        assert!(out.contains("      fn main() {}"));
         assert!(!out.contains('│'));
         assert!(!out.contains('╭'));
         assert!(out.contains("after code end"));
@@ -901,9 +901,9 @@ mod tests {
             s.push_str(&md.push(c));
         }
         s.push_str(&md.finish());
-        assert!(s.contains("      Plan"), "{s}");
-        assert!(s.contains("      • check a and b"), "{s}");
-        assert!(s.lines().all(|l| l.is_empty() || l.starts_with("      ")));
+        assert!(s.contains("    Plan"), "{s}");
+        assert!(s.contains("    • check a and b"), "{s}");
+        assert!(s.lines().all(|l| l.is_empty() || l.starts_with("    ")));
         assert!(!s.contains('┊'));
     }
 

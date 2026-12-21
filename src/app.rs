@@ -173,8 +173,6 @@ pub struct App {
     pub plain: bool,
     pub text_tool_models: HashSet<String>,
     pub started: Instant,
-    /// Number of user turns so far — every turn is printed as a numbered entry.
-    pub turn: u32,
 }
 
 fn pm_id(key: &str) -> String {
@@ -210,6 +208,9 @@ impl App {
         let reg = Registry::new(&cfg, &secrets, providers::http_client());
         let perms = Permissions::new(cfg.permissions.clone());
         let history_path = interactive.then(|| crate::config::data_dir().join("history.jsonl"));
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut editor = Editor::new(history_path, &COMMANDS);
+        editor.root = cwd.clone();
         App {
             mode: cfg.mode,
             cfg,
@@ -220,13 +221,12 @@ impl App {
             perms,
             pending_images: Vec::new(),
             stats: Stats::default(),
-            editor: Editor::new(history_path, &COMMANDS),
-            cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            editor,
+            cwd,
             interactive,
             plain,
             text_tool_models: HashSet::new(),
             started: Instant::now(),
-            turn: 0,
         }
     }
 
@@ -370,11 +370,12 @@ impl App {
 
     pub fn welcome(&self) {
         widgets::banner();
+        let mut statuses: Vec<String> = Vec::new();
         for p in &self.reg.providers {
             let row = match &p.status {
                 Status::Online(n) => Some((theme::paint("●", OK), TEXT, format!("{n} models"))),
                 Status::Offline(why) if !p.spec.local || p.spec.id == "ollama" => {
-                    Some((theme::paint("●", ERR), TEXT, why.clone()))
+                    Some((theme::paint("○", ERR), MUTED, why.clone()))
                 }
                 Status::Offline(_) => None,
                 Status::NoKey => Some((
@@ -385,15 +386,17 @@ impl App {
                 Status::Unchecked => None,
             };
             if let Some((dot, name_c, note)) = row {
-                line(&format!(
-                    "  {dot} {}  {}",
+                statuses.push(format!(
+                    "{dot} {}  {}",
                     theme::paint(&p.spec.name, name_c),
                     theme::paint(&note, DIM)
                 ));
             }
         }
-        line("");
-        line(&format!("  {}", widgets::rule(widgets::rule_w())));
+        if !statuses.is_empty() {
+            line(&format!("  {}", statuses.join("      ")));
+            line("");
+        }
         match &self.model {
             Some((p, m)) => {
                 let info = self.reg.model(p, m);
@@ -446,14 +449,13 @@ impl App {
             .iter()
             .any(|p| matches!(p.status, Status::Online(_)));
         if self.model.is_none() || !any_online {
-            line("");
-            line(&format!("  {}", theme::paint_bold("Get started", ACCENT)));
+            widgets::section("Get started");
             let step = |n: &str, cmd: &str, desc: &str| {
                 line(&format!(
-                    "  {} {}{}",
-                    theme::tag(n, MUTED),
-                    theme::tag(&format!("{cmd:<16}"), ACCENT),
-                    theme::paint(&format!("  {desc}"), MUTED)
+                    "    {} {}{}",
+                    theme::paint(n, ACCENT),
+                    theme::paint(&format!("{cmd:<16}"), MUTED),
+                    theme::paint(&format!("  {desc}"), DIM)
                 ));
             };
             step(
@@ -469,13 +471,17 @@ impl App {
             step("3", "/model", "pick a model, then just type a message");
         }
         if self.history.is_empty() {
-            widgets::section("Start here");
-            for tip in [
-                "ask anything — “explain this repo”, “find TODOs”, “write a commit message”",
-                "agent mode: the model can read, search, run and edit — it asks before changing anything",
-                "chat mode: plain conversation, no tools (/mode switches)",
+            widgets::section("Try");
+            for ex in [
+                "explain this repo",
+                "find and fix a bug",
+                "write a commit message",
             ] {
-                line(&format!("    {}", theme::paint(tip, MUTED)));
+                line(&format!(
+                    "    {} {}",
+                    theme::paint("›", ACCENT2),
+                    theme::paint(ex, MUTED)
+                ));
             }
         }
         line("");
@@ -485,10 +491,10 @@ impl App {
             "  {}",
             widgets::keys_hint(&[
                 ("enter", "send"),
-                ("alt+enter", "newline"),
+                ("alt+enter", "new line"),
+                ("@", "files"),
+                ("/", "commands"),
                 ("tab", "complete"),
-                ("↑", "history"),
-                ("ctrl+c", "cancel"),
                 ("?", "help"),
             ])
         ));
@@ -715,7 +721,7 @@ impl App {
         widgets::section("Getting started");
         for tip in [
             "type a message to chat — in agent mode the model can read, search, run and edit",
-            "start a message with // to send text that begins with /",
+            "type @ to pick a file · start a message with // to send text that begins with /",
             "↑ recalls earlier messages · ctrl+c cancels a reply or clears the line",
         ] {
             line(&format!("  {}", theme::paint(tip, MUTED)));
@@ -761,8 +767,9 @@ impl App {
         let keys = [
             ("enter", "send"),
             ("alt+enter · ctrl+j · \\", "new line"),
-            ("tab · →", "complete command"),
+            ("tab · →", "complete a command or @file"),
             ("↑ ↓", "history / move between lines"),
+            ("@", "pick a file from this folder"),
             ("ctrl+r · ctrl+y", "retry · copy last answer (empty prompt)"),
             ("ctrl+c", "cancel reply · clear line · exit (twice)"),
             (
@@ -1365,6 +1372,5 @@ impl App {
         let mut m = Message::user(text);
         m.images = std::mem::take(&mut self.pending_images);
         self.history.push(m);
-        self.turn += 1;
     }
 }

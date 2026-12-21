@@ -25,8 +25,10 @@ pub const CODE: Rgb = Rgb(217, 212, 200);
 pub const INLINE_CODE: Rgb = Rgb(242, 178, 92);
 pub const THINK_TEXT: Rgb = Rgb(143, 138, 128); // quiet ink for reasoning
 pub const THINK_LINE: Rgb = Rgb(196, 150, 96); // muted amber for reasoning accents
-/// Field behind code blocks.
+/// Field behind code blocks and selected rows.
 pub const FIELD: Rgb = Rgb(38, 36, 32);
+/// Selected row in menus and pickers.
+pub const SELECT: Rgb = Rgb(48, 45, 40);
 
 /// 0 = none, 1 = 256 colours, 2 = truecolor
 static LEVEL: AtomicU8 = AtomicU8::new(2);

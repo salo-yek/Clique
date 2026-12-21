@@ -1,14 +1,16 @@
 //! Line editor: history, multi-line input, bracketed paste, word motions and a
 //! slash-command menu with ghost-text completion.
 
-use super::theme::{self, ACCENT, DIM, FAINT, MUTED};
+use super::theme::{self, ACCENT, ACCENT2, DIM, FAINT, MUTED, TEXT};
 use crossterm::event::{
     self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind,
     KeyModifiers,
 };
 use crossterm::{execute, terminal};
+use std::cell::RefCell;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthChar;
 
 pub struct Command {
@@ -32,7 +34,15 @@ pub struct Editor {
     pub models: Vec<String>,
     /// Dim text shown on an empty prompt (e.g. "ask anything · / for commands").
     pub placeholder: Option<String>,
+    /// Root that `@file` mentions are completed from.
+    pub root: PathBuf,
+    files: RefCell<FileCache>,
     last_rows: usize,
+}
+
+struct FileCache {
+    at: Instant,
+    list: Vec<String>,
 }
 
 #[derive(Default)]
@@ -43,6 +53,7 @@ struct State {
     draft: Vec<char>,
     sel: usize,
     menu_off: bool,
+    files_off: bool,
     rows_above: usize,
 }
 
@@ -65,6 +76,11 @@ impl Editor {
             commands,
             models: Vec::new(),
             placeholder: None,
+            root: PathBuf::from("."),
+            files: RefCell::new(FileCache {
+                at: Instant::now() - Duration::from_secs(10),
+                list: Vec::new(),
+            }),
             last_rows: 0,
         }
     }
@@ -110,6 +126,35 @@ impl Editor {
             .collect();
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         scored.into_iter().map(|(_, _, c)| c).collect()
+    }
+
+    fn file_list(&self) -> Vec<String> {
+        let mut cache = self.files.borrow_mut();
+        if cache.at.elapsed() > Duration::from_secs(5) {
+            cache.list = walk_files(&self.root, 2000);
+            cache.at = Instant::now();
+        }
+        cache.list.clone()
+    }
+
+    /// `@path` candidates at the cursor, best fuzzy matches first.
+    fn mention_matches(&self, st: &State) -> Vec<String> {
+        if st.files_off {
+            return Vec::new();
+        }
+        let Some(tok) = token_at(st) else {
+            return Vec::new();
+        };
+        let Some(prefix) = tok.strip_prefix('@') else {
+            return Vec::new();
+        };
+        let mut scored: Vec<(i32, String)> = self
+            .file_list()
+            .into_iter()
+            .filter_map(|f| fuzzy_score(&f, prefix).map(|s| (s, f)))
+            .collect();
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        scored.into_iter().map(|(_, f)| f).take(24).collect()
     }
 
     pub fn read(&mut self, prompt: &str, prompt_w: usize) -> io::Result<Input> {
@@ -159,6 +204,7 @@ impl Editor {
         let alt = k.modifiers.contains(KeyModifiers::ALT);
         let shift = k.modifiers.contains(KeyModifiers::SHIFT);
         let menu = self.matches(st);
+        let files = self.mention_matches(st);
         match k.code {
             KeyCode::Enter => {
                 if !menu.is_empty() {
@@ -240,7 +286,9 @@ impl Editor {
             KeyCode::Left => st.cur = st.cur.saturating_sub(1),
             KeyCode::Right => {
                 if st.cur == st.buf.len() {
-                    if let Some(c) = menu.get(st.sel) {
+                    if let Some(f) = files.get(st.sel.min(files.len().saturating_sub(1))) {
+                        complete_mention(st, f);
+                    } else if let Some(c) = menu.get(st.sel) {
                         set(st, c.name);
                     }
                 } else {
@@ -248,7 +296,9 @@ impl Editor {
                 }
             }
             KeyCode::Tab => {
-                if let Some(c) = menu.get(st.sel.min(menu.len().saturating_sub(1))) {
+                if let Some(f) = files.get(st.sel.min(files.len().saturating_sub(1))) {
+                    complete_mention(st, f);
+                } else if let Some(c) = menu.get(st.sel.min(menu.len().saturating_sub(1))) {
                     set(st, c.name);
                     if !c.args.is_empty() {
                         insert(st, ' ');
@@ -258,7 +308,13 @@ impl Editor {
                 }
             }
             KeyCode::Up => {
-                if !menu.is_empty() {
+                if !files.is_empty() {
+                    st.sel = if st.sel == 0 {
+                        files.len() - 1
+                    } else {
+                        st.sel - 1
+                    };
+                } else if !menu.is_empty() {
                     st.sel = if st.sel == 0 {
                         menu.len() - 1
                     } else {
@@ -271,7 +327,9 @@ impl Editor {
                 }
             }
             KeyCode::Down => {
-                if !menu.is_empty() {
+                if !files.is_empty() {
+                    st.sel = (st.sel + 1) % files.len();
+                } else if !menu.is_empty() {
                     st.sel = (st.sel + 1) % menu.len();
                 } else if cur_line(st) < line_count(st) - 1 {
                     move_vertical(st, 1);
@@ -282,6 +340,8 @@ impl Editor {
             KeyCode::Esc => {
                 if !menu.is_empty() {
                     st.menu_off = true;
+                } else if !files.is_empty() {
+                    st.files_off = true;
                 }
             }
             KeyCode::Char(c) if !ctrl || alt => {
@@ -370,13 +430,13 @@ impl Editor {
         let cont = " ".repeat(pw);
 
         let menu = if final_ { Vec::new() } else { self.matches(st) };
+        let files = if final_ {
+            Vec::new()
+        } else {
+            self.mention_matches(st)
+        };
         let needle = text.trim_start_matches('/').to_string();
         let sel = st.sel.min(menu.len().saturating_sub(1));
-        let ghost = menu
-            .get(sel)
-            .and_then(|c| c.name.strip_prefix(text.as_str()))
-            .filter(|g| !g.is_empty())
-            .map(|g| g.to_string());
 
         let mut row = 0usize;
         let mut cursor = (0usize, 0usize);
@@ -401,11 +461,7 @@ impl Editor {
                 cursor = (row + cw / width, cw % width);
             }
             if i == lines.len() - 1 {
-                let mut total = lw;
-                if let Some(g) = &ghost {
-                    out.push_str(&theme::paint(g, DIM));
-                    total += str_width(g);
-                }
+                let total = lw;
                 end = (row + total / width, total % width);
                 end_w = total;
             }
@@ -423,56 +479,114 @@ impl Editor {
             out.push_str("\r\n");
         }
         let mut menu_rows = 0usize;
-        let start = menu_window(menu.len(), sel, MENU_MAX);
-        for (i, c) in menu.iter().enumerate().skip(start).take(MENU_MAX) {
-            let pointer = if i == sel {
-                theme::paint("❯", ACCENT)
+        let row_w = super::widgets::rule_w();
+        if !files.is_empty() || !menu.is_empty() {
+            let label = if files.is_empty() {
+                "commands"
             } else {
-                " ".into()
+                "files"
             };
-            let name = paint_name(c.name, &needle, i == sel);
-            let pad = 12usize.saturating_sub(c.name.chars().count());
-            let args = if c.args.is_empty() {
-                String::new()
+            let info = if files.is_empty() {
+                if menu.len() > MENU_MAX {
+                    format!("{} of {} · ↑↓ scroll", sel + 1, menu.len())
+                } else if menu.len() > 1 {
+                    format!("{} commands · ↑↓ select · tab fill", menu.len())
+                } else {
+                    "tab to complete".to_string()
+                }
             } else {
-                format!("{} ", c.args)
-            };
-            let plain_len = pw
-                + 2
-                + c.name.chars().count()
-                + pad
-                + 1
-                + args.chars().count()
-                + c.desc.chars().count();
-            let desc = if plain_len >= width {
-                theme::truncate(
-                    c.desc,
-                    width
-                        .saturating_sub(pw + 4 + c.name.len() + pad + args.len())
-                        .max(1),
-                )
-            } else {
-                c.desc.to_string()
+                let fsel = st.sel.min(files.len().saturating_sub(1));
+                if files.len() == 1 {
+                    "tab to insert".to_string()
+                } else {
+                    format!("{} of {} · ↑↓ select · tab insert", fsel + 1, files.len())
+                }
             };
             out.push_str(&format!(
-                "\r\n{}{pointer} {name}{} {}{}",
-                " ".repeat(pw.saturating_sub(2)),
+                "\r\n  {}",
+                theme::paint(&"─".repeat(row_w), FAINT)
+            ));
+            let left = format!("  {}", theme::chip(label, ACCENT));
+            let pad = (2 + row_w)
+                .saturating_sub(theme::visible_width(&left) + theme::visible_width(&info))
+                .max(2);
+            out.push_str(&format!(
+                "\r\n{left}{}{}",
                 " ".repeat(pad),
-                theme::paint(&args, DIM),
-                theme::paint(&desc, MUTED)
+                theme::paint(&info, DIM)
             ));
-            menu_rows += 1;
+            menu_rows += 2;
         }
-        if menu.len() > MENU_MAX {
-            out.push_str(&format!(
-                "\r\n{}{}",
-                " ".repeat(pw),
-                theme::paint(
-                    &format!("{} of {} · ↑↓ to scroll", sel + 1, menu.len()),
-                    DIM
-                )
-            ));
-            menu_rows += 1;
+        if !files.is_empty() {
+            let fsel = st.sel.min(files.len().saturating_sub(1));
+            let prefix = token_at(st)
+                .and_then(|t| t.strip_prefix('@').map(|s| s.to_string()))
+                .unwrap_or_default();
+            let start = menu_window(files.len(), fsel, MENU_MAX);
+            for (i, f) in files.iter().enumerate().skip(start).take(MENU_MAX) {
+                if i == fsel {
+                    let w = str_width(f);
+                    let pad = row_w.saturating_sub(2 + w);
+                    let bg = theme::bg(theme::SELECT);
+                    let fg_acc = theme::fg(ACCENT);
+                    let fg_text = theme::fg(TEXT);
+                    let reset = theme::reset();
+                    out.push_str(&format!(
+                        "\r\n  {bg}{fg_acc}❯ {fg_text}{}{}{reset}",
+                        name_runs(f, &prefix, TEXT, ACCENT2),
+                        " ".repeat(pad)
+                    ));
+                } else {
+                    out.push_str(&format!("\r\n    {}", paint_name(f, &prefix, false)));
+                }
+                menu_rows += 1;
+            }
+        } else {
+            let start = menu_window(menu.len(), sel, MENU_MAX);
+            let tail_w = row_w.saturating_sub(14);
+            for (i, c) in menu.iter().enumerate().skip(start).take(MENU_MAX) {
+                let args_src = c.args.to_string();
+                let (desc, args) = if args_src.is_empty() {
+                    (theme::truncate(c.desc, tail_w), String::new())
+                } else {
+                    let a = theme::truncate(&args_src, tail_w.saturating_sub(6));
+                    let a_w = str_width(&a);
+                    let d_w = tail_w.saturating_sub(a_w + 2);
+                    (theme::truncate(c.desc, d_w), a)
+                };
+                let name_pad = " ".repeat(12usize.saturating_sub(c.name.chars().count()));
+                if i == sel {
+                    let extra = if args.is_empty() {
+                        0
+                    } else {
+                        2 + str_width(&args)
+                    };
+                    let used = 2 + 12 + str_width(&desc) + extra;
+                    let pad = row_w.saturating_sub(used);
+                    let bg = theme::bg(theme::SELECT);
+                    let fg_acc = theme::fg(ACCENT);
+                    let fg_text = theme::fg(TEXT);
+                    let fg_dim = theme::fg(DIM);
+                    let reset = theme::reset();
+                    let runs = name_runs(c.name, &needle, TEXT, ACCENT2);
+                    out.push_str(&format!(
+                        "\r\n  {bg}{fg_acc}❯ {}{runs}{name_pad}{fg_text}{desc}",
+                        theme::bold()
+                    ));
+                    if !args.is_empty() {
+                        out.push_str(&format!("  {fg_dim}{args}"));
+                    }
+                    out.push_str(&format!("{}{reset}", " ".repeat(pad)));
+                } else {
+                    let name = paint_name(c.name, &needle, false);
+                    let mut row = format!("\r\n    {name}{name_pad}{}", theme::paint(&desc, MUTED));
+                    if !args.is_empty() {
+                        row.push_str(&format!("  {}", theme::paint(&args, DIM)));
+                    }
+                    out.push_str(&row);
+                }
+                menu_rows += 1;
+            }
         }
         let target = if final_ { end } else { cursor };
         let now = end.0 + menu_rows;
@@ -486,6 +600,71 @@ impl Editor {
         st.rows_above = target.0;
         print_raw(&out);
     }
+}
+
+/// Files under `root`, relative, skipping hidden and build directories.
+fn walk_files(root: &Path, max: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![(root.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.')
+                || matches!(
+                    name.as_str(),
+                    "target" | "node_modules" | "dist" | "build" | "vendor" | "__pycache__"
+                )
+            {
+                continue;
+            }
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_dir() {
+                if depth < 4 {
+                    stack.push((path, depth + 1));
+                }
+            } else if ft.is_file() {
+                if let Ok(rel) = path.strip_prefix(root) {
+                    out.push(rel.to_string_lossy().replace('\\', "/"));
+                }
+                if out.len() >= max {
+                    out.sort();
+                    return out;
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Whitespace-delimited token containing the cursor, as (start, end).
+fn token_bounds(st: &State) -> (usize, usize) {
+    let mut start = st.cur;
+    while start > 0 && !st.buf[start - 1].is_whitespace() {
+        start -= 1;
+    }
+    let mut end = st.cur;
+    while end < st.buf.len() && !st.buf[end].is_whitespace() {
+        end += 1;
+    }
+    (start, end)
+}
+
+fn token_at(st: &State) -> Option<String> {
+    let (start, end) = token_bounds(st);
+    (end > start).then(|| st.buf[start..end].iter().collect())
+}
+
+/// Replace the `@token` at the cursor with a completed path.
+fn complete_mention(st: &mut State, path: &str) {
+    let (start, end) = token_bounds(st);
+    let replacement: Vec<char> = format!("@{path}").chars().collect();
+    st.cur = start + replacement.len();
+    st.buf.splice(start..end, replacement);
 }
 
 /// Positions of `needle`'s characters inside `name`, matched as a case-insensitive
@@ -542,6 +721,22 @@ fn paint_name(name: &str, needle: &str, selected: bool) -> String {
     out
 }
 
+/// Like `paint_name`, but only switches colour so a selected row keeps its background.
+fn name_runs(name: &str, needle: &str, base: theme::Rgb, hit: theme::Rgb) -> String {
+    let hits = fuzzy_positions(name, needle).unwrap_or_default();
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        let col = if !needle.is_empty() && hits.contains(&i) {
+            hit
+        } else {
+            base
+        };
+        out.push_str(&theme::fg(col));
+        out.push(c);
+    }
+    out
+}
+
 /// First index of the visible window for a menu of `len` entries with `sel` selected.
 fn menu_window(len: usize, sel: usize, max: usize) -> usize {
     if len <= max || max == 0 {
@@ -567,6 +762,7 @@ fn insert(st: &mut State, c: char) {
     st.buf.insert(st.cur, c);
     st.cur += 1;
     st.hist_idx = None;
+    st.files_off = false;
 }
 
 fn set(st: &mut State, s: &str) {
@@ -656,28 +852,6 @@ fn delete_word_back(st: &mut State) {
     st.cur = to;
 }
 
-/// Read a single choice key in raw mode. Returns `None` on Esc / Ctrl+C.
-pub fn read_choice(valid: &[char]) -> Option<char> {
-    if terminal::enable_raw_mode().is_err() {
-        return None;
-    }
-    let res = loop {
-        match event::read() {
-            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => match k.code {
-                KeyCode::Esc => break None,
-                KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => break None,
-                KeyCode::Enter if valid.contains(&'\n') => break Some('\n'),
-                KeyCode::Char(c) if valid.contains(&c) => break Some(c),
-                _ => {}
-            },
-            Ok(_) => {}
-            Err(_) => break None,
-        }
-    };
-    let _ = terminal::disable_raw_mode();
-    res
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -745,6 +919,15 @@ mod tests {
         assert_eq!(m, vec!["/yolo"]);
         assert_eq!(fuzzy_positions("/model", "mdl"), Some(vec![1, 3, 5]));
         assert_eq!(fuzzy_positions("/model", "xyz"), None);
+    }
+
+    #[test]
+    fn mentions_complete() {
+        let mut s = st("look at @src/ma", 14);
+        assert_eq!(token_at(&s).as_deref(), Some("@src/ma"));
+        complete_mention(&mut s, "src/main.rs");
+        assert_eq!(s.buf.iter().collect::<String>(), "look at @src/main.rs");
+        assert_eq!(s.cur, 20);
     }
 
     #[test]
