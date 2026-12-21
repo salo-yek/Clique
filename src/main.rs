@@ -236,16 +236,20 @@ async fn main() -> ExitCode {
         };
     }
 
+    let mut startup_note: Option<String> = None;
     if cli.resume {
         match session::load("last") {
             Ok(s) => {
                 app.history = s.messages;
             }
-            Err(_) => widgets::info("no previous conversation to resume"),
+            Err(_) => startup_note = Some("no previous conversation to resume".into()),
         }
     }
 
-    app.welcome();
+    let mut home = app.history.is_empty();
+    if !home {
+        app.welcome();
+    }
     if cli.resume && !app.history.is_empty() {
         let turns = app
             .history
@@ -256,9 +260,14 @@ async fn main() -> ExitCode {
     }
 
     let mut last_interrupt: Option<Instant> = None;
-    app.editor.placeholder = Some("Ask anything · / commands · @ files · ? help".into());
+    let mut home_hint = startup_note;
     loop {
-        app.show_status();
+        if home {
+            app.show_home(home_hint.as_deref());
+            home_hint = None;
+        } else {
+            app.show_status();
+        }
         let (p, w) = widgets::prompt(app.mode == Mode::Agent);
         let input = match app.editor.read(&p, w) {
             Ok(i) => i,
@@ -270,7 +279,13 @@ async fn main() -> ExitCode {
         match input {
             Input::Eof => break,
             Input::Shortcut(cmd) => {
-                app.editor.clear_submitted();
+                if home {
+                    home = false;
+                    ui::emit("\x1b[2J\x1b[H");
+                    app.editor.reset_layout();
+                } else {
+                    app.editor.clear_submitted();
+                }
                 app.editor.placeholder = None;
                 match app.command(cmd).await {
                     Flow::Quit => break,
@@ -288,7 +303,11 @@ async fn main() -> ExitCode {
                     break;
                 }
                 last_interrupt = Some(Instant::now());
-                widgets::hint("press ctrl+c again to exit");
+                if home {
+                    home_hint = Some("press ctrl+c again to exit".into());
+                } else {
+                    widgets::hint("press ctrl+c again to exit");
+                }
                 continue;
             }
             Input::Line(text) => {
@@ -297,14 +316,28 @@ async fn main() -> ExitCode {
                     app.editor.clear_submitted();
                     continue;
                 }
+                let was_home = home;
+                if home {
+                    home = false;
+                    ui::emit("\x1b[2J\x1b[H");
+                    app.editor.reset_layout();
+                }
                 app.editor.placeholder = None;
                 // A bare `?` is shorthand for /help.
                 let trimmed = if trimmed == "?" { "/help" } else { trimmed };
+                let mut reset_home = false;
                 // `//text` sends a message that starts with a slash.
                 let run = if trimmed.starts_with('/') && !trimmed.starts_with("//") {
+                    if was_home {
+                        widgets::command_echo(trimmed);
+                    }
+                    let clearing = matches!(trimmed, "/clear" | "/new" | "/reset");
                     match app.command(trimmed).await {
                         Flow::Quit => break,
-                        Flow::Continue => false,
+                        Flow::Continue => {
+                            reset_home = clearing;
+                            false
+                        }
                         Flow::Turn => true,
                     }
                 } else {
@@ -313,11 +346,18 @@ async fn main() -> ExitCode {
                         .filter(|_| trimmed.starts_with("//"))
                         .unwrap_or(&text);
                     let body = msg.trim_end();
-                    app.editor.clear_submitted();
+                    if !was_home {
+                        app.editor.clear_submitted();
+                    }
                     app.push_user(body);
                     widgets::user_message(body);
                     true
                 };
+                if reset_home {
+                    home = true;
+                    app.editor.reset_layout();
+                    continue;
+                }
                 if run {
                     if let Err(e) = agent::run_turn(&mut app).await {
                         widgets::error(&format!("{e:#}"));

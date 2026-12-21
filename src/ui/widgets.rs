@@ -69,17 +69,20 @@ const WORDMARK: [&str; 6] = [
     r"            /_/",
 ];
 
-pub fn banner() {
-    line("");
-    for row in WORDMARK {
-        line(&format!("  {}", theme::paint(row, ACCENT)));
-    }
+pub fn wordmark() -> Vec<String> {
+    WORDMARK
+        .iter()
+        .map(|row| theme::paint(row, ACCENT))
+        .collect()
+}
+
+/// Echo a slash command that was submitted from the centred home screen.
+pub fn command_echo(text: &str) {
     line(&format!(
-        "  {}  {}",
-        theme::paint("one prompt for every model", MUTED),
-        theme::paint(concat!("v", env!("CARGO_PKG_VERSION")), FAINT)
+        "  {} {}",
+        theme::paint("❯", ACCENT),
+        theme::paint(text, ACCENT)
     ));
-    line("");
 }
 
 pub fn badges(c: &Caps) -> String {

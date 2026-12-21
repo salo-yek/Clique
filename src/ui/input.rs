@@ -36,6 +36,10 @@ pub struct Editor {
     pub placeholder: Option<String>,
     /// Root that `@file` mentions are completed from.
     pub root: PathBuf,
+    /// Left padding applied to every prompt/menu line (centred home layout).
+    pub indent: usize,
+    /// Dim hint drawn under the prompt while there is room for it.
+    pub footer: Option<String>,
     files: RefCell<FileCache>,
     last_rows: usize,
 }
@@ -77,12 +81,21 @@ impl Editor {
             models: Vec::new(),
             placeholder: None,
             root: PathBuf::from("."),
+            indent: 0,
+            footer: None,
             files: RefCell::new(FileCache {
                 at: Instant::now() - Duration::from_secs(10),
                 list: Vec::new(),
             }),
             last_rows: 0,
         }
+    }
+
+    /// Return to the plain, flush-left transcript layout.
+    pub fn reset_layout(&mut self) {
+        self.indent = 0;
+        self.footer = None;
+        self.last_rows = 0;
     }
 
     /// Erase the input block that was just submitted, leaving the cursor at its first row.
@@ -417,7 +430,9 @@ impl Editor {
     }
 
     fn render(&self, st: &mut State, prompt: &str, pw: usize, final_: bool) {
-        let width = super::term_width();
+        let width = super::term_width().max(20);
+        let indent = self.indent.min(width.saturating_sub(20));
+        let margin = " ".repeat(indent);
         let mut out = String::from("\r");
         if st.rows_above > 0 {
             out.push_str(&format!("\x1b[{}A", st.rows_above));
@@ -446,6 +461,7 @@ impl Editor {
             if i > 0 {
                 out.push_str("\r\n");
             }
+            out.push_str(&margin);
             out.push_str(if i == 0 { prompt } else { &cont });
             if i == 0 && l.starts_with('/') {
                 let (cmd, rest) = l.split_at(l.find(' ').unwrap_or(l.len()));
@@ -454,10 +470,10 @@ impl Editor {
             } else {
                 out.push_str(l);
             }
-            let lw = pw + str_width(l);
+            let lw = indent + pw + str_width(l);
             if i == cl {
                 let before: String = l.chars().take(cc).collect();
-                let cw = pw + str_width(&before);
+                let cw = indent + pw + str_width(&before);
                 cursor = (row + cw / width, cw % width);
             }
             if i == lines.len() - 1 {
@@ -469,7 +485,7 @@ impl Editor {
         }
         if !final_ && menu.is_empty() && st.buf.is_empty() {
             if let Some(p) = &self.placeholder {
-                let room = width.saturating_sub(pw + 1);
+                let room = width.saturating_sub(indent + pw + 1);
                 if room > 8 {
                     out.push_str(&theme::paint(&theme::truncate(p, room), FAINT));
                 }
@@ -479,8 +495,22 @@ impl Editor {
             out.push_str("\r\n");
         }
         let mut menu_rows = 0usize;
-        let row_w = super::widgets::rule_w();
-        if !files.is_empty() || !menu.is_empty() {
+        let menu_open = !files.is_empty() || !menu.is_empty();
+        let row_w = super::widgets::rule_w()
+            .min(width.saturating_sub(2 * indent + 2))
+            .max(20);
+        if !final_ && !menu_open {
+            if let Some(f) = &self.footer {
+                let fw = theme::visible_width(f);
+                if fw + 4 <= width {
+                    out.push_str("\r\n");
+                    out.push_str(&" ".repeat(width.saturating_sub(fw) / 2));
+                    out.push_str(&theme::paint(f, FAINT));
+                    menu_rows += 1;
+                }
+            }
+        }
+        if menu_open {
             let label = if files.is_empty() {
                 "commands"
             } else {
@@ -507,7 +537,7 @@ impl Editor {
                 .saturating_sub(theme::visible_width(&left) + theme::visible_width(&info))
                 .max(2);
             out.push_str(&format!(
-                "\r\n{left}{}{}",
+                "\r\n{margin}{left}{}{}",
                 " ".repeat(pad),
                 theme::paint(&info, DIM)
             ));
@@ -528,12 +558,15 @@ impl Editor {
                     let fg_text = theme::fg(TEXT);
                     let reset = theme::reset();
                     out.push_str(&format!(
-                        "\r\n  {bg}{fg_acc}❯ {fg_text}{}{}{reset}",
+                        "\r\n{margin}  {bg}{fg_acc}❯ {fg_text}{}{}{reset}",
                         name_runs(f, &prefix, TEXT, ACCENT2),
                         " ".repeat(pad)
                     ));
                 } else {
-                    out.push_str(&format!("\r\n    {}", paint_name(f, &prefix, false)));
+                    out.push_str(&format!(
+                        "\r\n{margin}    {}",
+                        paint_name(f, &prefix, false)
+                    ));
                 }
                 menu_rows += 1;
             }
@@ -566,7 +599,7 @@ impl Editor {
                     let reset = theme::reset();
                     let runs = name_runs(c.name, &needle, TEXT, ACCENT2);
                     out.push_str(&format!(
-                        "\r\n  {bg}{fg_acc}❯ {}{runs}{name_pad}{fg_text}{desc}",
+                        "\r\n{margin}  {bg}{fg_acc}❯ {}{runs}{name_pad}{fg_text}{desc}",
                         theme::bold()
                     ));
                     if !args.is_empty() {
@@ -575,7 +608,10 @@ impl Editor {
                     out.push_str(&format!("{}{reset}", " ".repeat(pad)));
                 } else {
                     let name = paint_name(c.name, &needle, false);
-                    let mut row = format!("\r\n    {name}{name_pad}{}", theme::paint(&desc, MUTED));
+                    let mut row = format!(
+                        "\r\n{margin}    {name}{name_pad}{}",
+                        theme::paint(&desc, MUTED)
+                    );
                     if !args.is_empty() {
                         row.push_str(&format!("  {}", theme::paint(&args, DIM)));
                     }
