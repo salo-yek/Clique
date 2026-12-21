@@ -72,17 +72,25 @@ pub fn rule(n: usize) -> String {
     theme::paint(&"─".repeat(n), FAINT)
 }
 
+/// "Clique" in a slanted ASCII face, from the classic `slant` figlet alphabet.
+const WORDMARK: [&str; 6] = [
+    r"   _________",
+    r"  / ____/ (_)___ ___  _____",
+    r" / /   / / / __ `/ / / / _ \",
+    r"/ /___/ / / /_/ / /_/ /  __/",
+    r"\____/_/_/\__, /\__,_/\___/",
+    r"            /_/",
+];
+
 pub fn banner() {
     line("");
+    for row in WORDMARK {
+        line(&format!("  {}", theme::paint(row, ACCENT)));
+    }
     line(&format!(
-        "  {}  {}   {}",
-        theme::paint_bold(">", ACCENT2),
-        theme::paint_bold("C L I Q U E", ACCENT),
+        "  {}  {}",
+        theme::paint("one prompt for every model", MUTED),
         theme::paint(concat!("v", env!("CARGO_PKG_VERSION")), FAINT)
-    ));
-    line(&format!(
-        "     {}",
-        theme::paint("one prompt for every model", MUTED)
     ));
     line("");
 }
@@ -679,6 +687,11 @@ mod tests {
         assert_eq!(fmt_tokens(1234), "1.2k");
         assert_eq!(fmt_tokens(45_000), "45k");
         assert_eq!(fmt_tokens(12), "12");
+    }
+
+    #[test]
+    fn wordmark_is_ascii() {
+        assert!(WORDMARK.iter().all(|row| row.is_ascii()));
     }
 
     #[test]
