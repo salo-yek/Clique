@@ -124,6 +124,7 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
     let plain = app.plain;
     let width = ui::content_width();
 
+    let turn_start = Instant::now();
     let mut total = Usage::default();
     let mut first_step = true;
 
@@ -416,6 +417,8 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
     app.stats.turns += 1;
     if plain {
         emit("\n");
+    } else {
+        widgets::worked(turn_start.elapsed().as_secs_f32());
     }
     Ok(())
 }
@@ -430,7 +433,7 @@ struct Led {
 impl Led {
     fn new() -> Self {
         Led {
-            head: Some(format!("  {} ", ui::theme::paint("⏺", ui::theme::ACCENT))),
+            head: Some(format!("  {} ", ui::theme::paint("•", ui::theme::MUTED))),
             sep: true,
         }
     }

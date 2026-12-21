@@ -201,6 +201,10 @@ async fn main() -> ExitCode {
         app.mode = Mode::Chat;
     }
 
+    if interactive {
+        ui::screen::init();
+    }
+
     app.refresh(None).await;
     app.choose_default_model(cli.model.as_deref());
 
@@ -281,12 +285,11 @@ async fn main() -> ExitCode {
             Input::Shortcut(cmd) => {
                 if home {
                     home = false;
-                    ui::emit("\x1b[2J\x1b[H");
+                    ui::screen::clear_body();
                     app.editor.reset_layout();
-                } else {
-                    app.editor.clear_submitted();
                 }
                 app.editor.placeholder = None;
+                app.editor.clear_submitted();
                 match app.command(cmd).await {
                     Flow::Quit => break,
                     Flow::Continue => {}
@@ -319,10 +322,11 @@ async fn main() -> ExitCode {
                 let was_home = home;
                 if home {
                     home = false;
-                    ui::emit("\x1b[2J\x1b[H");
+                    ui::screen::clear_body();
                     app.editor.reset_layout();
                 }
                 app.editor.placeholder = None;
+                app.editor.clear_submitted();
                 // A bare `?` is shorthand for /help.
                 let trimmed = if trimmed == "?" { "/help" } else { trimmed };
                 let mut reset_home = false;
@@ -346,9 +350,6 @@ async fn main() -> ExitCode {
                         .filter(|_| trimmed.starts_with("//"))
                         .unwrap_or(&text);
                     let body = msg.trim_end();
-                    if !was_home {
-                        app.editor.clear_submitted();
-                    }
                     app.push_user(body);
                     widgets::user_message(body);
                     true
@@ -356,6 +357,7 @@ async fn main() -> ExitCode {
                 if reset_home {
                     home = true;
                     app.editor.reset_layout();
+                    ui::screen::reset();
                     continue;
                 }
                 if run {
@@ -368,6 +370,7 @@ async fn main() -> ExitCode {
         }
     }
     app.autosave();
+    ui::screen::finish();
     ui::line("");
     widgets::hint("bye — clique -c resumes this conversation");
     ExitCode::SUCCESS

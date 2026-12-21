@@ -2,6 +2,8 @@
 
 pub mod input;
 pub mod markdown;
+pub mod prompt;
+pub mod screen;
 pub mod spinner;
 pub mod theme;
 pub mod widgets;
@@ -13,10 +15,23 @@ use std::sync::Mutex;
 pub static OUT: Mutex<()> = Mutex::new(());
 
 pub fn emit(s: &str) {
+    if screen::active() {
+        screen::print(s);
+        return;
+    }
     let _g = OUT.lock().unwrap_or_else(|e| e.into_inner());
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(s.as_bytes());
     let _ = out.flush();
+}
+
+/// Write an escape sequence (clipboard, etc.) straight to the terminal.
+pub fn raw(s: &str) {
+    if screen::active() {
+        screen::raw(s);
+        return;
+    }
+    emit(s);
 }
 
 pub fn line(s: &str) {
@@ -45,6 +60,7 @@ pub fn install_panic_hook() {
     let prev = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let _ = crossterm::terminal::disable_raw_mode();
+        crate::ui::screen::finish();
         let _ = crossterm::execute!(
             std::io::stdout(),
             crossterm::event::DisableBracketedPaste,

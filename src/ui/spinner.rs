@@ -35,15 +35,19 @@ impl Spinner {
                     let label = lbl2.lock().map(|l| l.clone()).unwrap_or_default();
                     let secs = start.elapsed().as_secs_f32();
                     let frame = theme::paint(FRAMES[i % FRAMES.len()], theme::ACCENT);
-                    let mut out = std::io::stdout().lock();
-                    let _ = write!(
-                        out,
-                        "\r\x1b[2K  {frame} {} {} {}",
+                    let row = format!(
+                        "  {frame} {} {} {}",
                         theme::paint(&label, MUTED),
                         theme::paint(&format!("{secs:.1}s"), DIM),
                         theme::paint("· ctrl+c cancels", theme::FAINT)
                     );
-                    let _ = out.flush();
+                    if super::screen::active() {
+                        super::screen::set_live(vec![row]);
+                    } else {
+                        let mut out = std::io::stdout().lock();
+                        let _ = write!(out, "\r\x1b[2K{row}");
+                        let _ = out.flush();
+                    }
                     i += 1;
                 }
             });
@@ -68,9 +72,13 @@ impl Spinner {
         }
         let _g = OUT.lock().unwrap_or_else(|e| e.into_inner());
         self.stop.store(true, Ordering::SeqCst);
-        let mut out = std::io::stdout().lock();
-        let _ = write!(out, "\r\x1b[2K");
-        let _ = out.flush();
+        if super::screen::active() {
+            super::screen::clear_live();
+        } else {
+            let mut out = std::io::stdout().lock();
+            let _ = write!(out, "\r\x1b[2K");
+            let _ = out.flush();
+        }
         self.active = false;
     }
 }

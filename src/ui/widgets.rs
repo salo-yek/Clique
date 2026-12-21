@@ -212,6 +212,67 @@ fn spread(left: &str, right: &str) -> String {
     format!("{left}{}{right}", " ".repeat(pad))
 }
 
+/// "2s", "1m 12s" — how long a turn worked.
+pub fn fmt_duration(secs: f32) -> String {
+    let s = secs.max(0.0);
+    if s < 60.0 {
+        if s < 10.0 {
+            format!("{s:.1}s")
+        } else {
+            format!("{s:.0}s")
+        }
+    } else {
+        let m = (s / 60.0).floor();
+        format!("{m:.0}m {:.0}s", s - m * 60.0)
+    }
+}
+
+/// Local wall-clock time, e.g. `4:24 PM`.
+pub fn clock_now() -> String {
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let (h, m) = local_hm(epoch);
+    let (h12, ampm) = match h % 12 {
+        0 => (12, if h < 12 { "AM" } else { "PM" }),
+        n => (n, if h < 12 { "AM" } else { "PM" }),
+    };
+    format!("{h12}:{m:02} {ampm}")
+}
+
+#[cfg(unix)]
+fn local_hm(epoch: i64) -> (i64, i64) {
+    unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        let t = epoch as libc::time_t;
+        if libc::localtime_r(&t, &mut tm).is_null() {
+            return utc_hm(epoch);
+        }
+        (tm.tm_hour as i64, tm.tm_min as i64)
+    }
+}
+
+#[cfg(not(unix))]
+fn local_hm(epoch: i64) -> (i64, i64) {
+    utc_hm(epoch)
+}
+
+fn utc_hm(epoch: i64) -> (i64, i64) {
+    let mins = (epoch / 60).rem_euclid(1440);
+    (mins / 60, mins % 60)
+}
+
+/// Codex-style meta line under a reply: how long it worked, and when.
+pub fn worked(secs: f32) {
+    line(&format!(
+        "{BODY}{} {} {}",
+        theme::paint(&format!("Worked for {}", fmt_duration(secs)), DIM),
+        theme::paint("•", FAINT),
+        theme::paint(&clock_now(), DIM)
+    ));
+}
+
 fn thought_line(secs: f32, _chars: usize) -> String {
     format!(
         "{BODY}{} {}",
@@ -307,19 +368,18 @@ pub fn permission(v: &PermissionView) -> Option<char> {
         theme::paint_bold("Allow", WARN),
         theme::paint_bold(v.tool, c)
     );
-    line("");
-    line(&spread(&head, &theme::paint(verb, DIM)));
+    let mut card: Vec<String> = vec![String::new(), spread(&head, &theme::paint(verb, DIM))];
     for l in v.what.lines().take(6) {
-        line(&format!(
+        card.push(format!(
             "{BODY}{}",
             theme::truncate(l, target.saturating_sub(4))
         ));
     }
     for d in &v.detail {
-        line(&format!("{BODY}{d}"));
+        card.push(format!("{BODY}{d}"));
     }
     if v.outside_cwd {
-        line(&format!(
+        card.push(format!(
             "{BODY}{} {}",
             theme::paint("!", WARN),
             theme::paint("outside the working directory", WARN)
@@ -333,10 +393,21 @@ pub fn permission(v: &PermissionView) -> Option<char> {
         ('N', "never ask", ERR),
         ('\x1b', "stop this turn", DIM),
     ];
-    let choice = choose_option(&options).and_then(|i| {
-        let k = options[i].0;
-        (k != '\x1b').then_some(k)
-    });
+    let live = super::screen::active();
+    let choice = if live {
+        choose_option(&options, &card).and_then(|i| {
+            let k = options[i].0;
+            (k != '\x1b').then_some(k)
+        })
+    } else {
+        for l in &card {
+            line(l);
+        }
+        choose_option(&options, &[]).and_then(|i| {
+            let k = options[i].0;
+            (k != '\x1b').then_some(k)
+        })
+    };
     let (mark, label, col) = match choice {
         Some('s') => ("✓", "allowed for this session", OK),
         Some('a') => ("✓", "always allowed", OK),
@@ -345,25 +416,39 @@ pub fn permission(v: &PermissionView) -> Option<char> {
         Some(_) => ("✓", "approved", OK),
         None => ("·", "stopped", DIM),
     };
-    line(&format!(
+    let result = format!(
         "{BODY}{} {}",
         theme::paint(mark, col),
         theme::paint(label, DIM)
-    ));
-    line("");
+    );
+    if live {
+        let mut block = String::new();
+        for l in &card {
+            block.push_str(l);
+            block.push('\n');
+        }
+        block.push_str(&result);
+        block.push_str("\n\n");
+        emit(&block);
+    } else {
+        line(&result);
+        line("");
+    }
     choice
 }
 
 /// Arrow-key chooser: ↑↓ move, enter confirm, esc stop. Returns the selected index.
-fn choose_option(options: &[(char, &str, Rgb)]) -> Option<usize> {
+/// In full-screen mode the card prelude and options are drawn as a transient overlay
+/// just above the docked composer instead of scrolling inline.
+fn choose_option(options: &[(char, &str, Rgb)], prelude: &[String]) -> Option<usize> {
     use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
     use crossterm::terminal;
     if terminal::enable_raw_mode().is_err() {
         return None;
     }
     let row_w = rule_w().saturating_sub(2);
-    let draw = |sel: usize| {
-        let mut out = String::new();
+    let option_rows = |sel: usize| -> Vec<String> {
+        let mut out = Vec::new();
         for (i, (k, label, col)) in options.iter().enumerate() {
             let key = if *k == '\x1b' {
                 "esc".to_string()
@@ -379,14 +464,14 @@ fn choose_option(options: &[(char, &str, Rgb)]) -> Option<usize> {
                 let fg_key = theme::fg(*col);
                 let fg_text = theme::fg(TEXT);
                 let reset = theme::reset();
-                out.push_str(&format!(
-                    "{BODY}{bg}{fg_acc}❯ {fg_key}{}{key}{key_pad} {fg_text}{label}{}{reset}\r\n",
+                out.push(format!(
+                    "{BODY}{bg}{fg_acc}❯ {fg_key}{}{key}{key_pad} {fg_text}{label}{}{reset}",
                     theme::bold(),
                     " ".repeat(pad),
                 ));
             } else {
-                out.push_str(&format!(
-                    "{BODY}  {}{} {}\r\n",
+                out.push(format!(
+                    "{BODY}  {}{} {}",
                     theme::chip(&key, *col),
                     key_pad,
                     theme::paint(label, MUTED)
@@ -396,7 +481,17 @@ fn choose_option(options: &[(char, &str, Rgb)]) -> Option<usize> {
         out
     };
     let mut sel = 0usize;
-    emit(&draw(sel));
+    let live = super::screen::active();
+    let show = |sel: usize| -> Vec<String> {
+        let mut rows = prelude.to_vec();
+        rows.extend(option_rows(sel));
+        rows
+    };
+    if live {
+        super::screen::set_live(show(sel));
+    } else {
+        emit(&(option_rows(sel).join("\r\n") + "\r\n"));
+    }
     let res = loop {
         match event::read() {
             Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => {
@@ -418,14 +513,27 @@ fn choose_option(options: &[(char, &str, Rgb)]) -> Option<usize> {
                     }
                     _ => continue,
                 }
-                emit(&format!("\x1b[{}A\x1b[J{}", options.len(), draw(sel)));
+                if live {
+                    super::screen::set_live(show(sel));
+                } else {
+                    emit(&format!(
+                        "\x1b[{}A\x1b[J{}",
+                        options.len(),
+                        option_rows(sel).join("\r\n") + "\r\n"
+                    ));
+                }
             }
+            Ok(Event::Resize(..)) if live => super::screen::set_live(show(sel)),
             Ok(_) => {}
             Err(_) => break None,
         }
     };
     let _ = terminal::disable_raw_mode();
-    emit(&format!("\x1b[{}A\x1b[J", options.len()));
+    if live {
+        super::screen::clear_live();
+    } else {
+        emit(&format!("\x1b[{}A\x1b[J", options.len()));
+    }
     res
 }
 
@@ -590,6 +698,15 @@ mod tests {
                 .sum::<usize>()
                 <= n
         }
+    }
+
+    #[test]
+    fn formats_durations() {
+        assert_eq!(fmt_duration(0.84), "0.8s");
+        assert_eq!(fmt_duration(2.0), "2.0s");
+        assert_eq!(fmt_duration(42.4), "42s");
+        assert_eq!(fmt_duration(75.0), "1m 15s");
+        assert_eq!(utc_hm(0), (0, 0));
     }
 
     #[test]

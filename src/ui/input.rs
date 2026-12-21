@@ -8,7 +8,7 @@ use crossterm::event::{
 };
 use crossterm::{execute, terminal};
 use std::cell::RefCell;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthChar;
@@ -47,7 +47,8 @@ pub struct Editor {
     /// Frame the composer between two quiet horizontal rules.
     pub frame: bool,
     files: RefCell<FileCache>,
-    last_rows: usize,
+    last_prompt: String,
+    last_pw: usize,
 }
 
 struct FileCache {
@@ -64,7 +65,6 @@ struct State {
     sel: usize,
     menu_off: bool,
     files_off: bool,
-    rows_above: usize,
 }
 
 const MENU_MAX: usize = 8;
@@ -96,7 +96,8 @@ impl Editor {
                 at: Instant::now() - Duration::from_secs(10),
                 list: Vec::new(),
             }),
-            last_rows: 0,
+            last_prompt: String::new(),
+            last_pw: 0,
         }
     }
 
@@ -104,13 +105,20 @@ impl Editor {
     pub fn reset_layout(&mut self) {
         self.indent = 0;
         self.hint = None;
-        self.last_rows = 0;
     }
 
-    /// Erase the input block that was just submitted, leaving the cursor at its first row.
+    /// Redraw the composer empty, without a cursor, after a line was submitted.
     pub fn clear_submitted(&self) {
-        let up = self.last_rows + 1;
-        print_raw(&format!("\r\x1b[{up}A\x1b[J"));
+        self.park();
+    }
+
+    fn park(&self) {
+        if !super::screen::active() {
+            return;
+        }
+        let st = State::default();
+        let d = self.render_dock(&st, &self.last_prompt, self.last_pw, false);
+        super::screen::set_dock(d.lines, None);
     }
 
     fn remember(&mut self, line: &str) {
@@ -180,6 +188,8 @@ impl Editor {
     }
 
     pub fn read(&mut self, prompt: &str, prompt_w: usize) -> io::Result<Input> {
+        self.last_prompt = prompt.to_string();
+        self.last_pw = prompt_w;
         terminal::enable_raw_mode()?;
         let _ = execute!(io::stdout(), EnableBracketedPaste);
         let mut st = State::default();
@@ -189,19 +199,25 @@ impl Editor {
         if let Ok(Input::Line(l)) = &res {
             self.remember(l);
         }
+        self.park();
         res
     }
 
+    fn present(&self, st: &State, prompt: &str, pw: usize) {
+        if !super::screen::active() {
+            return;
+        }
+        let d = self.render_dock(st, prompt, pw, true);
+        super::screen::set_dock(d.lines, d.cursor);
+    }
+
     fn run(&mut self, st: &mut State, prompt: &str, pw: usize) -> io::Result<Input> {
-        self.render(st, prompt, pw, false);
+        self.present(st, prompt, pw);
         loop {
             let ev = event::read()?;
             match ev {
                 Event::Key(k) if k.kind != KeyEventKind::Release => {
                     if let Some(done) = self.key(st, k) {
-                        self.render(st, prompt, pw, true);
-                        self.last_rows = st.rows_above;
-                        print_raw("\r\n");
                         return Ok(done);
                     }
                 }
@@ -217,7 +233,7 @@ impl Editor {
                 Event::Resize(..) => {}
                 _ => continue,
             }
-            self.render(st, prompt, pw, false);
+            self.present(st, prompt, pw);
         }
     }
 
@@ -285,8 +301,7 @@ impl Editor {
             }
             KeyCode::Char('w') if ctrl => delete_word_back(st),
             KeyCode::Char('l') if ctrl => {
-                print_raw("\x1b[2J\x1b[H");
-                st.rows_above = 0;
+                super::screen::redraw();
             }
             KeyCode::Home => st.cur = line_start(st),
             KeyCode::End => st.cur = line_end(st),
@@ -364,8 +379,12 @@ impl Editor {
                     st.menu_off = true;
                 } else if !files.is_empty() {
                     st.files_off = true;
+                } else if super::screen::is_scrolled() {
+                    super::screen::scroll_to_bottom();
                 }
             }
+            KeyCode::PageUp => super::screen::scroll_page(-1),
+            KeyCode::PageDown => super::screen::scroll_page(1),
             KeyCode::Char(c) if !ctrl || alt => {
                 insert(st, c);
                 st.sel = 0;
@@ -438,35 +457,24 @@ impl Editor {
         st.cur = st.buf.len();
     }
 
-    fn render(&self, st: &mut State, prompt: &str, pw: usize, final_: bool) {
+    fn render_dock(&self, st: &State, prompt: &str, pw: usize, active: bool) -> DockRender {
         let width = super::term_width().max(20);
         let indent = self.indent.min(width.saturating_sub(20));
         let margin = " ".repeat(indent);
-        let mut out = String::from("\r");
-        if st.rows_above > 0 {
-            out.push_str(&format!("\x1b[{}A", st.rows_above));
-        }
-        out.push_str("\x1b[J");
-
         let panel_w = width.saturating_sub(2 * indent).max(20);
         let rule = theme::paint(&"─".repeat(panel_w), FAINT);
+        let mut lines: Vec<String> = Vec::new();
         if self.frame {
-            out.push_str(&margin);
-            out.push_str(&rule);
-            out.push_str("\r\n");
+            lines.push(format!("{margin}{rule}"));
         }
 
         let text: String = st.buf.iter().collect();
-        let lines: Vec<&str> = text.split('\n').collect();
+        let logical: Vec<&str> = text.split('\n').collect();
         let (cl, cc) = cursor_line_col(st);
         let cont = " ".repeat(pw);
 
-        let menu = if final_ { Vec::new() } else { self.matches(st) };
-        let files = if final_ {
-            Vec::new()
-        } else {
-            self.mention_matches(st)
-        };
+        let menu = self.matches(st);
+        let files = self.mention_matches(st);
         let needle = text.trim_start_matches('/').to_string();
         let sel = st.sel.min(menu.len().saturating_sub(1));
 
@@ -477,96 +485,78 @@ impl Editor {
         } else {
             width.saturating_sub(indent + pw).max(8)
         };
-        let mut row = 0usize;
-        let mut cursor = (0usize, 0usize);
-        let mut end = (0usize, 0usize);
-        let mut end_w = 0usize;
+        let input_start = lines.len();
+        let mut cur_row = 0usize;
+        let mut cur_col = indent + inner_w + pw;
+
         if self.frame {
-            // The composer wraps inside its panel instead of across the terminal.
             let mut rows: Vec<(usize, usize, String, bool)> = Vec::new();
-            for (i, l) in lines.iter().enumerate() {
+            for (i, l) in logical.iter().enumerate() {
                 for (k, (chunk, start)) in wrap_chunks(l, avail).into_iter().enumerate() {
                     rows.push((i, start, chunk, k == 0));
                 }
             }
-            let last = rows.len().saturating_sub(1);
             for (vi, (li, start, chunk, first)) in rows.iter().enumerate() {
-                if vi > 0 {
-                    out.push_str("\r\n");
-                }
-                out.push_str(&margin);
-                out.push_str(inner);
-                out.push_str(if *first && *li == 0 { prompt } else { &cont });
+                let mut row = format!("{margin}{inner}");
+                row.push_str(if *first && *li == 0 { prompt } else { &cont });
                 if *first && *li == 0 && chunk.starts_with('/') {
                     let (cmd, rest) = chunk.split_at(chunk.find(' ').unwrap_or(chunk.len()));
-                    out.push_str(&theme::paint(cmd, ACCENT));
-                    out.push_str(rest);
+                    row.push_str(&theme::paint(cmd, ACCENT));
+                    row.push_str(rest);
                 } else {
-                    out.push_str(chunk);
+                    row.push_str(chunk);
                 }
-                let col = indent + inner_w + pw + str_width(chunk);
+                if vi == 0 && st.buf.is_empty() && menu.is_empty() {
+                    if let Some(p) = &self.placeholder {
+                        let room = avail.saturating_sub(1);
+                        if room > 8 {
+                            row.push_str(&theme::paint(&theme::truncate(p, room), FAINT));
+                        }
+                    }
+                }
                 if *li == cl && *start <= cc {
                     let before: String = chunk.chars().take(cc - *start).collect();
-                    cursor = (row, indent + inner_w + pw + str_width(&before));
+                    cur_row = vi;
+                    cur_col = indent + inner_w + pw + str_width(&before);
                 }
-                if vi == last {
-                    end = (row, col);
-                    end_w = col;
-                }
-                row += 1;
+                lines.push(row);
             }
         } else {
-            for (i, l) in lines.iter().enumerate() {
-                if i > 0 {
-                    out.push_str("\r\n");
-                }
-                out.push_str(&margin);
-                out.push_str(inner);
-                out.push_str(if i == 0 { prompt } else { &cont });
+            for (i, l) in logical.iter().enumerate() {
+                let mut row = format!("{margin}{inner}");
+                row.push_str(if i == 0 { prompt } else { &cont });
                 if i == 0 && l.starts_with('/') {
                     let (cmd, rest) = l.split_at(l.find(' ').unwrap_or(l.len()));
-                    out.push_str(&theme::paint(cmd, ACCENT));
-                    out.push_str(rest);
+                    row.push_str(&theme::paint(cmd, ACCENT));
+                    row.push_str(rest);
                 } else {
-                    out.push_str(l);
+                    row.push_str(l);
                 }
-                let lw = indent + inner_w + pw + str_width(l);
+                if i == 0 && st.buf.is_empty() && menu.is_empty() {
+                    if let Some(p) = &self.placeholder {
+                        let room = avail.saturating_sub(1);
+                        if room > 8 {
+                            row.push_str(&theme::paint(&theme::truncate(p, room), FAINT));
+                        }
+                    }
+                }
                 if i == cl {
+                    cur_row = i;
                     let before: String = l.chars().take(cc).collect();
-                    let cw = indent + inner_w + pw + str_width(&before);
-                    cursor = (row + cw / width, cw % width);
+                    cur_col = indent + inner_w + pw + str_width(&before);
                 }
-                if i == lines.len() - 1 {
-                    let total = lw;
-                    end = (row + total / width, total % width);
-                    end_w = total;
-                }
-                row += lw.max(1).div_ceil(width);
+                lines.push(row);
             }
         }
-        if !final_ && menu.is_empty() && st.buf.is_empty() {
-            if let Some(p) = &self.placeholder {
-                let room = avail.saturating_sub(1);
-                if room > 8 {
-                    out.push_str(&theme::paint(&theme::truncate(p, room), FAINT));
-                }
-            }
-        }
-        if !self.frame && end.1 == 0 && end_w > 0 {
-            out.push_str("\r\n");
-        }
-        let mut menu_rows = 0usize;
+
         let menu_open = !files.is_empty() || !menu.is_empty();
         let row_w = super::widgets::rule_w()
             .min(width.saturating_sub(2 * indent + 2))
             .max(20);
-        if !final_ && !menu_open && self.frame {
-            out.push_str("\r\n");
-            out.push_str(&margin);
-            out.push_str(&rule);
-            menu_rows += 1;
+        if !menu_open && self.frame {
+            lines.push(format!("{margin}{rule}"));
         }
-        if !final_ && !menu_open {
+        if !menu_open {
             let row = if let Some(h) = &self.hint {
                 theme::paint(h, DIM)
             } else {
@@ -581,11 +571,7 @@ impl Editor {
                 }
             };
             if !row.is_empty() {
-                out.push_str("\r\n");
-                out.push_str(&margin);
-                out.push_str(inner);
-                out.push_str(&row);
-                menu_rows += 1;
+                lines.push(format!("{margin}{inner}{row}"));
             }
         }
         if menu_open {
@@ -614,12 +600,11 @@ impl Editor {
             let pad = row_w
                 .saturating_sub(theme::visible_width(&left) + theme::visible_width(&info))
                 .max(2);
-            out.push_str(&format!(
-                "\r\n{margin}{inner}{left}{}{}",
+            lines.push(format!(
+                "{margin}{inner}{left}{}{}",
                 " ".repeat(pad),
                 theme::paint(&info, DIM)
             ));
-            menu_rows += 1;
         }
         if !files.is_empty() {
             let fsel = st.sel.min(files.len().saturating_sub(1));
@@ -635,18 +620,14 @@ impl Editor {
                     let fg_acc = theme::fg(ACCENT);
                     let fg_text = theme::fg(TEXT);
                     let reset = theme::reset();
-                    out.push_str(&format!(
-                        "\r\n{margin}  {bg}{fg_acc}❯ {fg_text}{}{}{reset}",
+                    lines.push(format!(
+                        "{margin}  {bg}{fg_acc}❯ {fg_text}{}{}{reset}",
                         name_runs(f, &prefix, TEXT, ACCENT2),
                         " ".repeat(pad)
                     ));
                 } else {
-                    out.push_str(&format!(
-                        "\r\n{margin}    {}",
-                        paint_name(f, &prefix, false)
-                    ));
+                    lines.push(format!("{margin}    {}", paint_name(f, &prefix, false)));
                 }
-                menu_rows += 1;
             }
         } else {
             let start = menu_window(menu.len(), sel, MENU_MAX);
@@ -676,48 +657,39 @@ impl Editor {
                     let fg_dim = theme::fg(DIM);
                     let reset = theme::reset();
                     let runs = name_runs(c.name, &needle, TEXT, ACCENT2);
-                    out.push_str(&format!(
-                        "\r\n{margin}  {bg}{fg_acc}❯ {}{runs}{name_pad}{fg_text}{desc}",
+                    let mut row = format!(
+                        "{margin}  {bg}{fg_acc}❯ {}{runs}{name_pad}{fg_text}{desc}",
                         theme::bold()
-                    ));
+                    );
                     if !args.is_empty() {
-                        out.push_str(&format!("  {fg_dim}{args}"));
+                        row.push_str(&format!("  {fg_dim}{args}"));
                     }
-                    out.push_str(&format!("{}{reset}", " ".repeat(pad)));
+                    row.push_str(&format!("{}{reset}", " ".repeat(pad)));
+                    lines.push(row);
                 } else {
                     let name = paint_name(c.name, &needle, false);
-                    let mut row = format!(
-                        "\r\n{margin}    {name}{name_pad}{}",
-                        theme::paint(&desc, MUTED)
-                    );
+                    let mut row =
+                        format!("{margin}    {name}{name_pad}{}", theme::paint(&desc, MUTED));
                     if !args.is_empty() {
                         row.push_str(&format!("  {}", theme::paint(&args, DIM)));
                     }
-                    out.push_str(&row);
+                    lines.push(row);
                 }
-                menu_rows += 1;
             }
         }
-        if !final_ && menu_open && self.frame {
-            out.push_str("\r\n");
-            out.push_str(&margin);
-            out.push_str(&rule);
-            menu_rows += 1;
+        if menu_open && self.frame {
+            lines.push(format!("{margin}{rule}"));
         }
-        let base = usize::from(self.frame);
-        let target = if final_ { end } else { cursor };
-        let target = (target.0 + base, target.1);
-        let now = end.0 + base + menu_rows;
-        if now > target.0 {
-            out.push_str(&format!("\x1b[{}A", now - target.0));
+        DockRender {
+            lines,
+            cursor: active.then_some((input_start + cur_row, cur_col)),
         }
-        out.push('\r');
-        if target.1 > 0 {
-            out.push_str(&format!("\x1b[{}C", target.1));
-        }
-        st.rows_above = target.0;
-        print_raw(&out);
     }
+}
+
+struct DockRender {
+    lines: Vec<String>,
+    cursor: Option<(usize, usize)>,
 }
 
 /// Files under `root`, relative, skipping hidden and build directories.
@@ -862,13 +834,6 @@ fn menu_window(len: usize, sel: usize, max: usize) -> usize {
     }
     let sel = sel.min(len - 1);
     sel.saturating_sub(max - 1).min(len - max)
-}
-
-fn print_raw(s: &str) {
-    let _g = super::OUT.lock().unwrap_or_else(|e| e.into_inner());
-    let mut o = io::stdout().lock();
-    let _ = o.write_all(s.as_bytes());
-    let _ = o.flush();
 }
 
 fn str_width(s: &str) -> usize {

@@ -23,11 +23,11 @@ Clique is a single binary that turns your terminal into a chat and agent workspa
 - **Two providers, every model** — [Ollama](https://ollama.com) for local models, [OpenRouter](https://openrouter.ai) for DeepSeek, Mistral, and hundreds more behind a single key.
 - **Agent mode with real tools** — read, search, find, edit, write and delete files, run shell commands, search the web, fetch pages, look at images, do math.
 - **You stay in control** — risky actions ask first with a preview (`- old` / `+ new` diffs, the exact command). Pick allow once, for the session, always, deny or never with the arrow keys or a single key.
-- **Streaming Markdown** — headings, lists, tables with horizontal rules, code blocks and inline code are formatted *as the tokens arrive*, word-wrapped to your terminal. Each reply is led by a dot, tool output hangs off a corner glyph, your own message is a chevron in the gutter, and code gets its own field — no banners, no per-turn summary lines.
+- **Streaming Markdown** — headings, lists, tables with horizontal rules, code blocks and inline code are formatted *as the tokens arrive*, word-wrapped to your terminal. Each reply is led by a dot and closes with a quiet `Worked for 4.1s • 5:23 PM` line; tool output hangs off a corner glyph, your own message is a chevron in the gutter, and code gets its own field — no banners.
 - **Reasoning-aware** — thinking models show a compact italic *"thought for 3.1s"* line, or unfold their reasoning in muted copper with `/think show`. Reasoning is passed back between tool calls, as models like DeepSeek V4.1 require.
 - **Vision** — attach screenshots with `/image`, or let the agent open images with `view_image`.
 - **A real line editor** — history, multi-line input, bracketed paste, word motions, `@file` path completion, and a fuzzy slash-command menu with highlighted matches that scrolls through every result.
-- **Friendly by default** — a calm home screen: the wordmark, a framed composer in the middle, and one line of context under it (model · mode · folder, `? for shortcuts`). Tool calls read like Claude Code's (`Read`, `Search`, `Update`, `Bash`), and errors point at the fix (`/key`, `ollama serve`).
+- **Friendly by default** — a calm home screen: the wordmark centred above a framed composer pinned to the bottom of the terminal, with one line of context under it (model · mode · folder, `? for shortcuts`). The transcript scrolls above the docked composer; <kbd>PgUp</kbd>/<kbd>PgDn</kbd> read back, <kbd>Esc</kbd> returns to the tail. Tool calls read like Claude Code's (`Read`, `Search`, `Update`, `Bash`), and errors point at the fix (`/key`, `ollama serve`).
 - **Sessions** — conversations autosave; `clique -c` resumes, `/save` and `/load` keep named ones, `/export` writes Markdown.
 - **Desktop & PATH integration** — `clique --install-desktop` (or `/desktop install`) adds a double-click launcher and app-menu entry; `/path add` links the binary into `~/.local/bin` and updates your shell PATH, and `/path remove` undoes it.
 - **Scriptable** — `git diff | clique "write a commit message"` prints plain text when piped.
@@ -81,7 +81,7 @@ Then start it in your project folder:
 clique
 ```
 
-<img src="docs/screenshots/welcome.png" alt="Clique home screen: wordmark, framed composer in the middle, one line of context underneath" width="860">
+<img src="docs/screenshots/welcome.png" alt="Clique home screen: wordmark centred above a composer pinned to the bottom of the terminal, with one line of context underneath" width="860">
 
 ### One-shot and pipes
 
@@ -120,7 +120,7 @@ On Linux, if your file manager asks whether to trust the shortcut, choose **Allo
 <table>
 <tr>
 <td width="50%"><img src="docs/screenshots/agent.png" alt="Agent finding and fixing a typo across two files"><br><sub><b>Agent mode</b> — search, two approved edits, a verification command, then a summary.</sub></td>
-<td width="50%"><img src="docs/screenshots/chat.png" alt="Chat answer rendered with a table and a code block"><br><sub><b>Rendering</b> — tables, code blocks and quotes formatted while streaming.</sub></td>
+<td width="50%"><img src="docs/screenshots/chat.png" alt="Chat answer rendered with a table and a code block"><br><sub><b>Rendering</b> — tables, code blocks and quotes formatted while streaming, closed by a quiet <code>Worked for</code> line.</sub></td>
 </tr>
 <tr>
 <td width="50%"><img src="docs/screenshots/models.png" alt="Model picker listing cloud and local models with capabilities"><br><sub><b>/model</b> — type to filter cloud and local models; badges show tools, vision, thinking and context.</sub></td>
@@ -161,6 +161,7 @@ On Linux, if your file manager asks whether to trust the shortcut, choose **Allo
 | <kbd>↑</kbd> <kbd>↓</kbd> | History, or move between lines |
 | <kbd>Ctrl</kbd>+<kbd>C</kbd> | Cancel the reply · clear the line · press twice to exit |
 | <kbd>Ctrl</kbd>+<kbd>W</kbd> / <kbd>U</kbd> / <kbd>K</kbd> | Delete word / to start / to end |
+| <kbd>PgUp</kbd> · <kbd>PgDn</kbd> · <kbd>Esc</kbd> | Scroll the transcript · return to the tail |
 | <kbd>Ctrl</kbd>+<kbd>L</kbd> · <kbd>Ctrl</kbd>+<kbd>D</kbd> | Clear screen · exit |
 
 ## Agent tools and safety

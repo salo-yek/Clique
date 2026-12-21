@@ -455,15 +455,11 @@ impl App {
         line("");
     }
 
-    /// Home screen before the first message: the wordmark, then the composer
-    /// in the middle of the screen with one line of context under it.
+    /// Home screen before the first message: the wordmark centred in the open space
+    /// above, with the framed composer pinned to the bottom like Codex and Claude Code.
     pub fn show_home(&mut self, hint: Option<&str>) {
-        crate::ui::emit("\x1b[2J\x1b[H");
-        let (cols, rows) = crossterm::terminal::size()
-            .map(|(w, h)| (w as usize, h as usize))
-            .unwrap_or((100, 30));
-        let width = cols.max(20);
-        let rows_n = rows.max(12);
+        let (cols, _) = crossterm::terminal::size().unwrap_or((100, 30));
+        let width = (cols as usize).max(20);
         let panel = width.saturating_sub(8).clamp(24, 72);
         let indent = width.saturating_sub(panel) / 2;
         let margin = " ".repeat(indent);
@@ -475,26 +471,19 @@ impl App {
             .max()
             .unwrap_or(0);
         let mpad = " ".repeat(width.saturating_sub(mark_w) / 2);
-        let warn = self.home_warning();
-
-        // wordmark · blank · [warning] · blank · rule · prompt · rule · status
-        let total = mark.len() + 2 + usize::from(warn.is_some()) + 4;
-        let top = rows_n.saturating_sub(total) / 2;
-        let mut out = "\n".repeat(top);
-        for l in &mark {
-            out.push_str(&mpad);
-            out.push_str(l);
-            out.push('\n');
+        let mut intro: Vec<String> = mark.iter().map(|l| format!("{mpad}{l}")).collect();
+        if let Some(w) = self.home_warning() {
+            intro.push(String::new());
+            intro.push(format!("{margin}  {w}"));
         }
-        out.push('\n');
-        if let Some(w) = &warn {
-            out.push_str(&margin);
-            out.push_str("  ");
-            out.push_str(w);
-            out.push('\n');
+        if crate::ui::screen::active() {
+            crate::ui::screen::set_intro(Some(intro));
+        } else {
+            for l in &intro {
+                line(l);
+            }
+            line("");
         }
-        out.push('\n');
-        crate::ui::emit(&out);
 
         let left = self.status_left();
         let right = self.status_right();
@@ -507,7 +496,9 @@ impl App {
 
     /// Refresh the line under the composer before each prompt.
     pub fn show_status(&mut self) {
-        line("");
+        if !crate::ui::screen::active() {
+            line("");
+        }
         let left = self.status_left();
         let right = self.status_right();
         self.editor.hint = None;
@@ -828,13 +819,9 @@ impl App {
             .iter()
             .position(|c| Some(&c.key) == current.as_ref())
             .unwrap_or(0);
-        let ans = inquire::Select::new("model", choices)
-            .with_page_size(14)
-            .with_starting_cursor(start)
-            .with_help_message("type to filter · ↑↓ move · enter select · esc cancel")
-            .prompt();
-        if let Ok(c) = ans {
-            if let Some((p, m)) = c.key.split_once('/') {
+        let labels: Vec<String> = choices.iter().map(|c| c.text.clone()).collect();
+        if let Some(i) = crate::ui::prompt::choose("model", &labels, 14, start) {
+            if let Some((p, m)) = choices[i].key.split_once('/') {
                 self.set_model((p.to_string(), m.to_string()));
             }
         }
@@ -875,13 +862,10 @@ impl App {
                         format!("{id:<11} {name:<16} {state}")
                     })
                     .collect();
-                match inquire::Select::new("provider", opts)
-                    .with_page_size(12)
-                    .prompt()
-                {
-                    Ok(s) => s.split_whitespace().next().unwrap_or("").to_string(),
-                    Err(_) => return,
-                }
+                let Some(i) = crate::ui::prompt::choose("provider", &opts, 12, 0) else {
+                    return;
+                };
+                opts[i].split_whitespace().next().unwrap_or("").to_string()
             }
         };
         let (name, env) = self.key_meta(&id);
@@ -897,12 +881,13 @@ impl App {
         if let Some(url) = self.reg.provider(&id).and_then(|p| p.spec.key_url.clone()) {
             widgets::hint(&format!("get one at {url}"));
         }
-        let key = inquire::Password::new(&format!("{name} API key"))
-            .without_confirmation()
-            .with_display_mode(inquire::PasswordDisplayMode::Masked)
-            .with_help_message("stored encrypted on this machine · enter to save · esc to cancel")
-            .prompt();
-        let Ok(key) = key else { return };
+        let Some(key) = crate::ui::prompt::text(
+            &format!("{name} API key"),
+            true,
+            "stored encrypted on this machine · enter to save · esc to cancel",
+        ) else {
+            return;
+        };
         let key = key.trim().to_string();
         if key.is_empty() {
             widgets::info("cancelled");
@@ -1113,13 +1098,10 @@ impl App {
                 .iter()
                 .map(|(n, d, p)| format!("{n:<24} {d}  {p}"))
                 .collect();
-            match inquire::Select::new("conversation", opts)
-                .with_page_size(12)
-                .prompt()
-            {
-                Ok(s) => s.split_whitespace().next().unwrap_or("").to_string(),
-                Err(_) => return,
-            }
+            let Some(i) = crate::ui::prompt::choose("conversation", &opts, 12, 0) else {
+                return;
+            };
+            opts[i].split_whitespace().next().unwrap_or("").to_string()
         } else {
             arg.to_string()
         };
@@ -1349,7 +1331,7 @@ impl App {
         // OSC 52 asks the terminal to set the clipboard; works over SSH in most modern terminals.
         use base64::Engine;
         let b64 = base64::engine::general_purpose::STANDARD.encode(last.content.as_bytes());
-        crate::ui::emit(&format!("\x1b]52;c;{b64}\x07"));
+        crate::ui::raw(&format!("\x1b]52;c;{b64}\x07"));
         widgets::ok(&format!(
             "copied {} characters (needs a terminal with OSC 52 clipboard support)",
             last.content.chars().count()
