@@ -72,7 +72,7 @@ impl Markdown {
         let (margin, margin_w) = if reasoning {
             (format!("  {} ", theme::paint("┊", FAINT)), 4)
         } else {
-            ("  ".to_string(), 2)
+            (format!("  {} ", theme::paint("▏", FAINT)), 4)
         };
         Markdown {
             width: width.max(margin_w + 10),

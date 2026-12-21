@@ -34,10 +34,7 @@ impl Spinner {
                     }
                     let label = lbl2.lock().map(|l| l.clone()).unwrap_or_default();
                     let secs = start.elapsed().as_secs_f32();
-                    let frame = theme::paint(
-                        FRAMES[i % FRAMES.len()],
-                        theme::gradient_at((i % 20) as f32 / 19.0),
-                    );
+                    let frame = theme::paint(FRAMES[i % FRAMES.len()], theme::ACCENT);
                     let mut out = std::io::stdout().lock();
                     let _ = write!(
                         out,

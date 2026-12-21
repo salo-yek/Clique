@@ -355,7 +355,7 @@ impl Editor {
         let cont = format!(
             "{}{} ",
             " ".repeat(pw.saturating_sub(2)),
-            theme::paint("┊", FAINT)
+            theme::paint("▏", FAINT)
         );
 
         let menu = if final_ { Vec::new() } else { self.matches(st) };
