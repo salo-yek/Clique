@@ -76,7 +76,7 @@ pub fn banner() {
     line("");
     line(&format!(
         "  {}  {}   {}",
-        theme::paint_bold("❯", ACCENT2),
+        theme::paint_bold(">", ACCENT2),
         theme::paint_bold("C L I Q U E", ACCENT),
         theme::paint(concat!("v", env!("CARGO_PKG_VERSION")), FAINT)
     ));
