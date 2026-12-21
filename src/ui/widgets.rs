@@ -42,7 +42,7 @@ pub fn section(title: &str) {
 
 // ── visual language ─────────────────────────────────────────────────────────
 //
-// A quiet editorial look: a solid rail (▌) introduces a block, a hairline rail
+// A quiet editorial look: a copper marker (▸) introduces a block, a hairline rail
 // (▏) runs down the body of a reply, and double/single rules separate sections.
 // Nothing is coloured with a gradient — each role owns exactly one colour:
 // you = sage, assistant = copper/ink, thinking = quiet copper.
@@ -52,7 +52,7 @@ pub fn rail() -> String {
 }
 
 pub fn head() -> String {
-    format!("  {} ", theme::paint("▌", ACCENT))
+    format!("  {} ", theme::paint("▸", ACCENT))
 }
 
 fn user_head() -> String {
@@ -500,7 +500,7 @@ pub fn init_inquire() {
     };
     let mut rc = RenderConfig::default_colored();
     if theme::enabled() {
-        rc.prompt_prefix = Styled::new("▌").with_fg(rgb(ACCENT));
+        rc.prompt_prefix = Styled::new("▸").with_fg(rgb(ACCENT));
         rc.answered_prompt_prefix = Styled::new("✓").with_fg(rgb(OK));
         rc.highlighted_option_prefix = Styled::new("❯").with_fg(rgb(ACCENT));
         rc.scroll_up_prefix = Styled::new("↑").with_fg(rgb(DIM));
