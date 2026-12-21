@@ -81,7 +81,7 @@ Then start it in your project folder:
 clique
 ```
 
-<img src="docs/screenshots/home-screen.png" alt="Clique home screen: wordmark and framed composer centred together, with one line of context underneath" width="860">
+<img src="docs/screenshots/home-wordmark.png" alt="Clique home screen: wordmark and framed composer centred together, with one line of context underneath" width="860">
 
 ### One-shot and pipes
 
@@ -124,7 +124,7 @@ On Linux, if your file manager asks whether to trust the shortcut, choose **Allo
 </tr>
 <tr>
 <td width="50%"><img src="docs/screenshots/models.png" alt="Model picker listing cloud and local models with capabilities"><br><sub><b>/model</b> — type to filter cloud and local models; badges show tools, vision, thinking and context.</sub></td>
-<td width="50%"><img src="docs/screenshots/commands.png" alt="Slash command menu with descriptions"><br><sub><b>Slash commands</b> — a menu appears as you type <code>/</code>; Tab or → completes.</sub></td>
+<td width="50%"><img src="docs/screenshots/commands-menu.png" alt="Slash command menu with descriptions"><br><sub><b>Slash commands</b> — a menu appears as you type <code>/</code>; Tab or → completes.</sub></td>
 </tr>
 </table>
 

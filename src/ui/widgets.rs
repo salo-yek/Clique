@@ -59,14 +59,15 @@ pub fn rule_w() -> usize {
     super::term_width().saturating_sub(4).clamp(16, 96)
 }
 
-/// "Clique" in a slanted ASCII face, from the classic `slant` figlet alphabet.
-const WORDMARK: [&str; 6] = [
-    r"   ______      __      _",
-    r"  / ____/     / /     (_)    ____ _    __  __    ___",
-    r" / /    / /    / /   / __ `/   / / / /   / _ \",
-    r"/ /___   / /   / /  / /_/ /  / /_/ /  /  __/",
-    r"\____/  /_/  /_/  \__, /  \__,_/  \___/",
-    r"        /_/",
+/// "Clique" in a wide slanted ASCII face, from the `lean` figlet alphabet.
+const WORDMARK: [&str; 7] = [
+    r"     _/_/_/  _/  _/",
+    r"  _/        _/        _/_/_/  _/    _/    _/_/",
+    r" _/        _/  _/  _/    _/  _/    _/  _/_/_/_/",
+    r"_/        _/  _/  _/    _/  _/    _/  _/",
+    r" _/_/_/  _/  _/    _/_/_/    _/_/_/    _/_/_/",
+    r"                      _/",
+    r"                     _/",
 ];
 
 pub fn wordmark() -> Vec<String> {
