@@ -184,22 +184,20 @@ fn wrap_plain(text: &str, width: usize) -> Vec<String> {
     out
 }
 
-/// Echo a submitted user message as a tinted block led by a chevron.
+/// Echo a submitted user message: a chevron in the gutter, plain text after it.
 pub fn user_message(text: &str) {
     line("");
-    let row_w = rule_w();
-    let inner = row_w.saturating_sub(4);
+    let inner = rule_w().saturating_sub(4);
     for (i, l) in wrap_plain(text, inner).iter().enumerate() {
-        let marker = if i == 0 { "› " } else { "  " };
-        let pad = row_w.saturating_sub(2 + theme::visible_width(l));
-        let bg = theme::bg(theme::FIELD);
-        let fg = theme::fg(TEXT);
-        let reset = theme::reset();
-        line(&format!(
-            "  {bg}{}{marker}{fg}{l}{}{reset}",
-            theme::fg(ACCENT2),
-            " ".repeat(pad),
-        ));
+        if i == 0 {
+            line(&format!(
+                "  {} {}",
+                theme::paint("›", ACCENT2),
+                theme::paint(l, TEXT)
+            ));
+        } else {
+            line(&format!("    {}", theme::paint(l, TEXT)));
+        }
     }
 }
 
@@ -212,21 +210,6 @@ fn spread(left: &str, right: &str) -> String {
     let (lw, rw) = (theme::visible_width(left), theme::visible_width(right));
     let pad = target.saturating_sub(lw + rw).max(2);
     format!("{left}{}{right}", " ".repeat(pad))
-}
-
-/// Opening line of an assistant step: a dot and the model name. Follow-up steps
-/// after a tool call are quieter so the first marker stays the anchor.
-pub fn assistant_header(label: &str, continuation: bool) {
-    line("");
-    if continuation {
-        line(&format!("  {}", theme::paint("⏺", FAINT)));
-    } else {
-        line(&format!(
-            "  {} {}",
-            theme::paint("⏺", ACCENT),
-            theme::chip(label, ACCENT)
-        ));
-    }
 }
 
 fn thought_line(secs: f32, _chars: usize) -> String {
@@ -294,22 +277,6 @@ pub fn shell_line(text: &str, is_err: bool) {
         DIM
     };
     line(&format!("{BODY}  {}", theme::paint(&t, c)));
-}
-
-/// A quiet completion line: how long the turn took and what it cost.
-pub fn footer(input: u64, output: u64, secs: f32, _gen_secs: f32) {
-    let left = format!(
-        "{BODY}{} {}",
-        theme::paint("✓", OK),
-        theme::paint(&format!("done in {secs:.1}s"), DIM)
-    );
-    let mut parts = Vec::new();
-    if input > 0 || output > 0 {
-        parts.push(format!("{} in", fmt_tokens(input)));
-        parts.push(format!("{} out", fmt_tokens(output)));
-    }
-    line("");
-    line(&spread(&left, &theme::paint(&parts.join(" · "), DIM)));
 }
 
 pub struct PermissionView<'a> {

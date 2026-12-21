@@ -507,6 +507,7 @@ impl App {
 
     /// Refresh the line under the composer before each prompt.
     pub fn show_status(&mut self) {
+        line("");
         let left = self.status_left();
         let right = self.status_right();
         self.editor.hint = None;

@@ -117,10 +117,6 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
         .as_ref()
         .map(|m| m.caps.clone())
         .unwrap_or_else(|| crate::providers::catalog::known_caps(&pid, &mid).unwrap_or_default());
-    let label = info
-        .as_ref()
-        .and_then(|m| m.label.clone())
-        .unwrap_or_else(|| mid.clone());
     let agent = app.mode == Mode::Agent;
     let model_key = format!("{pid}/{mid}");
     let mut text_tools =
@@ -128,14 +124,8 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
     let plain = app.plain;
     let width = ui::content_width();
 
-    let turn_start = Instant::now();
     let mut total = Usage::default();
-    let mut gen_secs = 0f32;
     let mut first_step = true;
-
-    if !plain {
-        widgets::assistant_header(&label, false);
-    }
 
     let base_len = app.history.len();
     // If the very first request fails, take the question back out of the history so it
@@ -190,8 +180,6 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
 
         // ── stream ────────────────────────────────────────────────────────
         let show_thinking = app.cfg.show_thinking;
-        // Continuation steps only get a dot once they have something to show.
-        let mut header_shown = step == 1;
         let mut spinner = if plain {
             None
         } else {
@@ -203,85 +191,77 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
         };
         let mut md = Markdown::new(width);
         let mut rmd = Markdown::reasoning(width);
+        // The reply is led by its marker on the first line, like Claude Code.
+        let mut led = Led::new();
         let mut filter = TagFilter::default();
         let mut reasoning_chars = 0usize;
         let mut text_started = false;
         let mut thinking_started = false;
-        let mut first_token: Option<Instant> = None;
         let started = Instant::now();
 
         let result = {
-            let mut on = |e: Event| {
-                first_token.get_or_insert_with(Instant::now);
-                match e {
-                    Event::Reasoning(r) => {
-                        reasoning_chars += r.len();
-                        if plain || text_started {
-                            return;
-                        }
-                        if show_thinking {
-                            if let Some(s) = spinner.as_mut() {
-                                s.stop();
-                            }
-                            if !thinking_started {
-                                thinking_started = true;
-                                if !header_shown && !plain {
-                                    header_shown = true;
-                                    widgets::assistant_header(&label, true);
-                                }
-                                widgets::thinking_start();
-                            }
-                            emit(&rmd.push(&r));
-                        } else if let Some(s) = spinner.as_ref() {
-                            s.set_label(&format!(
-                                "thinking · {} words",
-                                widgets::fmt_tokens((reasoning_chars / 5) as u64)
-                            ));
-                        }
+            let mut on = |e: Event| match e {
+                Event::Reasoning(r) => {
+                    reasoning_chars += r.len();
+                    if plain || text_started {
+                        return;
                     }
-                    Event::Text(t) => {
-                        let t = if text_tools { filter.push(&t) } else { t };
-                        if t.is_empty() {
+                    if show_thinking {
+                        if let Some(s) = spinner.as_mut() {
+                            s.stop();
+                        }
+                        if !thinking_started {
+                            thinking_started = true;
+                            led.blank();
+                            widgets::thinking_start();
+                        }
+                        emit(&rmd.push(&r));
+                    } else if let Some(s) = spinner.as_ref() {
+                        s.set_label(&format!(
+                            "thinking · {} words",
+                            widgets::fmt_tokens((reasoning_chars / 5) as u64)
+                        ));
+                    }
+                }
+                Event::Text(t) => {
+                    let t = if text_tools { filter.push(&t) } else { t };
+                    if t.is_empty() {
+                        return;
+                    }
+                    if plain {
+                        emit(&t);
+                        return;
+                    }
+                    if !text_started {
+                        if t.trim().is_empty() {
                             return;
                         }
-                        if plain {
-                            emit(&t);
-                            return;
+                        text_started = true;
+                        if let Some(s) = spinner.as_mut() {
+                            s.stop();
                         }
-                        if !text_started {
-                            if t.trim().is_empty() {
-                                return;
-                            }
-                            text_started = true;
-                            if let Some(s) = spinner.as_mut() {
-                                s.stop();
-                            }
-                            if !header_shown && !plain {
-                                header_shown = true;
-                                widgets::assistant_header(&label, true);
-                            }
-                            if reasoning_chars > 0 {
-                                if show_thinking {
-                                    emit(&rmd.finish());
-                                    if thinking_started {
-                                        thinking_started = false;
-                                        widgets::thinking_end(
-                                            started.elapsed().as_secs_f32(),
-                                            reasoning_chars,
-                                        );
-                                    }
-                                    emit("\n");
-                                } else {
-                                    widgets::thought_summary(
+                        if reasoning_chars > 0 {
+                            if show_thinking {
+                                emit(&rmd.finish());
+                                if thinking_started {
+                                    thinking_started = false;
+                                    widgets::thinking_end(
                                         started.elapsed().as_secs_f32(),
                                         reasoning_chars,
                                     );
-                                    emit("\n");
                                 }
+                                emit("\n");
+                            } else {
+                                led.blank();
+                                widgets::thought_summary(
+                                    started.elapsed().as_secs_f32(),
+                                    reasoning_chars,
+                                );
+                                emit("\n");
                             }
                         }
-                        emit(&md.push(&t));
                     }
+                    emit(&led.take(md.push(&t)));
                 }
             };
             let fut = app.reg.chat(&pid, &req, &mut on);
@@ -295,7 +275,7 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
         }
         if text_tools && !plain {
             let rest = filter.finish();
-            emit(&md.push(&rest));
+            emit(&led.take(md.push(&rest)));
         }
         if !plain {
             if reasoning_chars > 0 && !text_started {
@@ -305,10 +285,11 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
                         widgets::thinking_end(started.elapsed().as_secs_f32(), reasoning_chars);
                     }
                 } else if result.as_ref().is_some_and(|r| r.is_ok()) {
+                    led.blank();
                     widgets::thought_summary(started.elapsed().as_secs_f32(), reasoning_chars);
                 }
             }
-            emit(&md.finish());
+            emit(&led.take(md.finish()));
         }
         first_step = false;
 
@@ -339,12 +320,6 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
             Some(Ok(o)) => o,
         };
 
-        if let Some(ft) = first_token {
-            gen_secs += ft
-                .elapsed()
-                .as_secs_f32()
-                .min(started.elapsed().as_secs_f32());
-        }
         if let Some(u) = outcome.usage {
             total.input += u.input;
             total.output += u.output;
@@ -439,17 +414,49 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
     app.stats.input += total.input;
     app.stats.output += total.output;
     app.stats.turns += 1;
-    if !plain {
-        widgets::footer(
-            total.input,
-            total.output,
-            turn_start.elapsed().as_secs_f32(),
-            gen_secs,
-        );
-    } else {
+    if plain {
         emit("\n");
     }
     Ok(())
+}
+
+/// Leads the first line of a reply with the assistant marker, keeping the
+/// renderer's own margin for every following line.
+struct Led {
+    head: Option<String>,
+    sep: bool,
+}
+
+impl Led {
+    fn new() -> Self {
+        Led {
+            head: Some(format!("  {} ", ui::theme::paint("⏺", ui::theme::ACCENT))),
+            sep: true,
+        }
+    }
+
+    /// One blank line before the first thing a step prints.
+    fn blank(&mut self) {
+        if self.sep {
+            self.sep = false;
+            emit("\n");
+        }
+    }
+
+    fn take(&mut self, s: String) -> String {
+        if s.trim().is_empty() {
+            // Nothing to lead yet — keep the marker for the first real line.
+            return s;
+        }
+        self.blank();
+        match self.head.take() {
+            Some(h) => match s.strip_prefix("    ") {
+                Some(rest) => format!("{h}{rest}"),
+                None => format!("{h}{s}"),
+            },
+            None => s,
+        }
+    }
 }
 
 fn permission_view(
