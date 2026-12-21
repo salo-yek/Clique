@@ -368,164 +368,8 @@ impl App {
 
     // ── startup screen ──────────────────────────────────────────────────
 
-    /// Lines under the ASCII wordmark: provider health, active model, mode and folder.
-    fn home_details(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        let mut statuses: Vec<String> = Vec::new();
-        for p in &self.reg.providers {
-            let row = match &p.status {
-                Status::Online(n) => Some((theme::paint("●", OK), TEXT, format!("{n} models"))),
-                Status::Offline(why) if !p.spec.local || p.spec.id == "ollama" => {
-                    Some((theme::paint("○", ERR), MUTED, why.clone()))
-                }
-                Status::Offline(_) => None,
-                Status::NoKey => Some((
-                    theme::paint("○", FAINT),
-                    DIM,
-                    "no key — /key to connect".to_string(),
-                )),
-                Status::Unchecked => None,
-            };
-            if let Some((dot, name_c, note)) = row {
-                statuses.push(format!(
-                    "{dot} {}  {}",
-                    theme::paint(&p.spec.name, name_c),
-                    theme::paint(&note, DIM)
-                ));
-            }
-        }
-        if !statuses.is_empty() {
-            out.push(String::new());
-            out.push(statuses.join("    "));
-        }
-        match &self.model {
-            Some((p, m)) => {
-                let info = self.reg.model(p, m);
-                let label = info
-                    .and_then(|i| i.label.clone())
-                    .unwrap_or_else(|| m.clone());
-                let mut parts: Vec<String> = Vec::new();
-                if let Some(c) = info.map(|i| &i.caps) {
-                    if c.tools == Some(true) {
-                        parts.push("tools".into());
-                    }
-                    if c.vision == Some(true) {
-                        parts.push("vision".into());
-                    }
-                    if c.thinking == Some(true) {
-                        parts.push("think".into());
-                    }
-                    if let Some(ctx) = c.context {
-                        parts.push(widgets::fmt_ctx(ctx));
-                    }
-                }
-                let line = if parts.is_empty() {
-                    theme::paint_bold(&label, TEXT)
-                } else {
-                    format!(
-                        "{}  {}",
-                        theme::paint_bold(&label, TEXT),
-                        theme::paint(&parts.join(" · "), DIM)
-                    )
-                };
-                out.push(line);
-            }
-            None => out.push(theme::paint(
-                "no model yet — run Ollama locally or connect OpenRouter with /key",
-                WARN,
-            )),
-        }
-        let mode_c: theme::Rgb = match self.mode {
-            Mode::Agent => ACCENT,
-            Mode::Chat => ACCENT2,
-        };
-        out.push(format!(
-            "{}  {}  {}",
-            theme::chip(self.mode.name(), mode_c),
-            theme::paint("·", FAINT),
-            theme::paint(&tools::pretty_path(&self.cwd), DIM)
-        ));
-        let any_online = self
-            .reg
-            .providers
-            .iter()
-            .any(|p| matches!(p.status, Status::Online(_)));
-        if self.model.is_none() || !any_online {
-            out.push(String::new());
-            out.push(theme::chip("Get started", ACCENT));
-            let step = |cmd: &str, desc: &str| {
-                format!("{}   {}", theme::paint(cmd, MUTED), theme::paint(desc, DIM))
-            };
-            out.push(step("/key openrouter", "connect a cloud key"));
-            out.push(step("ollama serve", "or run local models"));
-            out.push(step("/model", "pick a model and type a message"));
-        }
-        out
-    }
-
-    /// Plain top-left header used when resuming a conversation.
-    pub fn welcome(&self) {
-        for row in widgets::wordmark() {
-            line(&format!("  {row}"));
-        }
-        for l in self.home_details() {
-            if l.is_empty() {
-                line("");
-            } else {
-                line(&format!("  {l}"));
-            }
-        }
-        line("");
-    }
-
-    /// Centred launcher shown before the first message: wordmark, session,
-    /// then the input prompt sits in the middle of the screen.
-    pub fn show_home(&mut self, hint: Option<&str>) {
-        crate::ui::emit("\x1b[2J\x1b[H");
-        let (cols, rows) = crossterm::terminal::size()
-            .map(|(w, h)| (w as usize, h as usize))
-            .unwrap_or((100, 30));
-        let width = cols.max(20);
-        let rows_n = rows.max(12);
-        let mark = widgets::wordmark();
-        let details = self.home_details();
-        let mark_w = mark
-            .iter()
-            .map(|l| theme::visible_width(l))
-            .max()
-            .unwrap_or(0);
-        let total = mark.len() + details.len() + 5;
-        let top = rows_n.saturating_sub(total) / 2;
-        let mut out = "\n".repeat(top);
-        let mpad = " ".repeat(width.saturating_sub(mark_w) / 2);
-        for l in &mark {
-            out.push_str(&mpad);
-            out.push_str(l);
-            out.push('\n');
-        }
-        for l in &details {
-            if l.is_empty() {
-                out.push('\n');
-                continue;
-            }
-            let w = theme::visible_width(l);
-            out.push_str(&" ".repeat(width.saturating_sub(w) / 2));
-            out.push_str(l);
-            out.push('\n');
-        }
-        out.push('\n');
-        crate::ui::emit(&out);
-        let panel = width.saturating_sub(8).clamp(12, 64);
-        self.editor.indent = width.saturating_sub(panel) / 2;
-        self.editor.frame = true;
-        self.editor.footer = Some(match hint {
-            Some(h) => h.to_string(),
-            None => "enter send · @ files · / commands · ? help".to_string(),
-        });
-        self.editor.placeholder = Some("Ask anything".into());
-    }
-
-    pub fn show_status(&self) {
+    /// Left half of the line under the composer: model · mode · folder.
+    pub fn status_left(&self) -> String {
         let model = self
             .model
             .as_ref()
@@ -536,15 +380,138 @@ impl App {
                     .unwrap_or_else(|| m.clone())
             })
             .unwrap_or_else(|| "no model".into());
-        let cwd = tools::pretty_path(&self.cwd);
-        widgets::status_line(
-            self.mode.name(),
-            &model,
-            &cwd,
-            self.stats.input + self.stats.output,
-            self.pending_images.len(),
-            self.perms.yolo,
-        );
+        let mode_c: theme::Rgb = match self.mode {
+            Mode::Agent => ACCENT,
+            Mode::Chat => ACCENT2,
+        };
+        format!(
+            "{} {} {} {} {}",
+            theme::paint(&model, MUTED),
+            theme::paint("·", FAINT),
+            theme::paint(self.mode.name(), mode_c),
+            theme::paint("·", FAINT),
+            theme::paint(&tools::pretty_path(&self.cwd), DIM)
+        )
+    }
+
+    /// Right half of that line: attachments, auto-approve, tokens, help.
+    pub fn status_right(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        let images = self.pending_images.len();
+        if images > 0 {
+            parts.push(theme::paint(
+                &format!("+{images} image{}", if images == 1 { "" } else { "s" }),
+                theme::INFO,
+            ));
+        }
+        if self.perms.yolo {
+            parts.push(theme::paint("auto-approve", ERR));
+        }
+        let tokens = self.stats.input + self.stats.output;
+        if tokens > 0 {
+            parts.push(theme::paint(
+                &format!("{} tok", widgets::fmt_tokens(tokens)),
+                DIM,
+            ));
+        }
+        parts.push(theme::paint("? for shortcuts", FAINT));
+        parts.join(&theme::paint(" · ", FAINT))
+    }
+
+    /// The single line that only appears when something needs attention.
+    fn home_warning(&self) -> Option<String> {
+        if self.model.is_none() {
+            let any_online = self
+                .reg
+                .providers
+                .iter()
+                .any(|p| matches!(p.status, Status::Online(_)));
+            return Some(if any_online {
+                theme::paint("no model yet — /model to pick one", WARN)
+            } else {
+                theme::paint("no model yet — ollama serve, or /key openrouter", WARN)
+            });
+        }
+        if let Some((pid, _)) = &self.model {
+            if let Some(p) = self.reg.provider(pid) {
+                if let Status::Offline(why) = &p.status {
+                    return Some(format!(
+                        "{} {} {}",
+                        theme::paint("○", ERR),
+                        theme::paint(&p.spec.name, MUTED),
+                        theme::paint(why, DIM)
+                    ));
+                }
+            }
+        }
+        None
+    }
+
+    /// Compact header used when resuming a conversation.
+    pub fn welcome(&self) {
+        for row in widgets::wordmark() {
+            line(&format!("  {row}"));
+        }
+        line("");
+    }
+
+    /// Home screen before the first message: the wordmark, then the composer
+    /// in the middle of the screen with one line of context under it.
+    pub fn show_home(&mut self, hint: Option<&str>) {
+        crate::ui::emit("\x1b[2J\x1b[H");
+        let (cols, rows) = crossterm::terminal::size()
+            .map(|(w, h)| (w as usize, h as usize))
+            .unwrap_or((100, 30));
+        let width = cols.max(20);
+        let rows_n = rows.max(12);
+        let panel = width.saturating_sub(8).clamp(24, 72);
+        let indent = width.saturating_sub(panel) / 2;
+        let margin = " ".repeat(indent);
+
+        let mark = widgets::wordmark();
+        let mark_w = mark
+            .iter()
+            .map(|l| theme::visible_width(l))
+            .max()
+            .unwrap_or(0);
+        let mpad = " ".repeat(width.saturating_sub(mark_w) / 2);
+        let warn = self.home_warning();
+
+        // wordmark · blank · [warning] · blank · rule · prompt · rule · status
+        let total = mark.len() + 2 + usize::from(warn.is_some()) + 4;
+        let top = rows_n.saturating_sub(total) / 2;
+        let mut out = "\n".repeat(top);
+        for l in &mark {
+            out.push_str(&mpad);
+            out.push_str(l);
+            out.push('\n');
+        }
+        out.push('\n');
+        if let Some(w) = &warn {
+            out.push_str(&margin);
+            out.push_str("  ");
+            out.push_str(w);
+            out.push('\n');
+        }
+        out.push('\n');
+        crate::ui::emit(&out);
+
+        let left = self.status_left();
+        let right = self.status_right();
+        self.editor.indent = indent;
+        self.editor.hint = hint.map(|h| h.to_string());
+        self.editor.status_left = Some(left);
+        self.editor.status_right = Some(right);
+        self.editor.placeholder = Some("Ask anything".into());
+    }
+
+    /// Refresh the line under the composer before each prompt.
+    pub fn show_status(&mut self) {
+        let left = self.status_left();
+        let right = self.status_right();
+        self.editor.hint = None;
+        self.editor.status_left = Some(left);
+        self.editor.status_right = Some(right);
     }
 
     // ── commands ────────────────────────────────────────────────────────

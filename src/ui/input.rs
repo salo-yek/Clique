@@ -38,9 +38,13 @@ pub struct Editor {
     pub root: PathBuf,
     /// Left padding applied to every prompt/menu line (centred home layout).
     pub indent: usize,
-    /// Dim hint drawn under the prompt while there is room for it.
-    pub footer: Option<String>,
-    /// Draw the launcher composer between two quiet horizontal rules.
+    /// One-off message shown under the composer instead of the status line.
+    pub hint: Option<String>,
+    /// Left half of the status line under the composer (model · mode · folder).
+    pub status_left: Option<String>,
+    /// Right half of that line (tokens, attachments, `? for shortcuts`).
+    pub status_right: Option<String>,
+    /// Frame the composer between two quiet horizontal rules.
     pub frame: bool,
     files: RefCell<FileCache>,
     last_rows: usize,
@@ -84,8 +88,10 @@ impl Editor {
             placeholder: None,
             root: PathBuf::from("."),
             indent: 0,
-            footer: None,
-            frame: false,
+            hint: None,
+            status_left: None,
+            status_right: None,
+            frame: true,
             files: RefCell::new(FileCache {
                 at: Instant::now() - Duration::from_secs(10),
                 list: Vec::new(),
@@ -97,8 +103,7 @@ impl Editor {
     /// Return to the plain, flush-left transcript layout.
     pub fn reset_layout(&mut self) {
         self.indent = 0;
-        self.footer = None;
-        self.frame = false;
+        self.hint = None;
         self.last_rows = 0;
     }
 
@@ -562,14 +567,25 @@ impl Editor {
             menu_rows += 1;
         }
         if !final_ && !menu_open {
-            if let Some(f) = &self.footer {
-                let fw = theme::visible_width(f);
-                if fw + 4 <= width {
-                    out.push_str("\r\n");
-                    out.push_str(&" ".repeat(width.saturating_sub(fw) / 2));
-                    out.push_str(&theme::paint(f, FAINT));
-                    menu_rows += 1;
+            let row = if let Some(h) = &self.hint {
+                theme::paint(h, DIM)
+            } else {
+                let left = self.status_left.clone().unwrap_or_default();
+                let right = self.status_right.clone().unwrap_or_default();
+                let (lw, rw) = (theme::visible_width(&left), theme::visible_width(&right));
+                let pad = panel_w.saturating_sub(2 * inner_w + lw + rw);
+                if pad >= 2 {
+                    format!("{left}{}{right}", " ".repeat(pad))
+                } else {
+                    left
                 }
+            };
+            if !row.is_empty() {
+                out.push_str("\r\n");
+                out.push_str(&margin);
+                out.push_str(inner);
+                out.push_str(&row);
+                menu_rows += 1;
             }
         }
         if menu_open {

@@ -486,7 +486,7 @@ fn permission_view(
         "search_web" => (format!("search: {}", s("query")), Vec::new()),
         _ => (tools::describe(&call.name, a, &app.cwd), Vec::new()),
     };
-    let tool: &'static str = tools::find(&call.name).map(|d| d.name).unwrap_or("tool");
+    let tool: &'static str = tools::display_name(&call.name).unwrap_or("tool");
     widgets::PermissionView {
         tool,
         category: cat,

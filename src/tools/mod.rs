@@ -192,6 +192,28 @@ static TOOLS: [ToolDef; 15] = [
     },
 ];
 
+/// Friendly label for a tool id, the way Claude Code and Codex name their tools.
+pub fn display_name(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "read_file" => "Read",
+        "write_file" => "Write",
+        "edit_file" => "Update",
+        "delete_file" => "Delete",
+        "list_directory" => "List",
+        "find_files" => "Find",
+        "search_files" => "Search",
+        "path_info" => "Info",
+        "execute_shell" => "Bash",
+        "search_web" => "WebSearch",
+        "fetch_url" => "Fetch",
+        "view_image" => "View",
+        "calculate" => "Calc",
+        "system_info" => "System",
+        "get_env" => "Env",
+        _ => return None,
+    })
+}
+
 pub fn find(name: &str) -> Option<&'static ToolDef> {
     TOOLS.iter().find(|t| t.name == name)
 }

@@ -203,33 +203,6 @@ pub fn user_message(text: &str) {
     }
 }
 
-/// Dim context line shown above each prompt, separated from the turn above by a rule.
-pub fn status_line(mode: &str, model: &str, cwd: &str, tokens: u64, images: usize, yolo: bool) {
-    let mode_c: Rgb = if mode == "agent" { ACCENT } else { ACCENT2 };
-    let left = format!(
-        "  {}  {}  {}",
-        theme::chip(mode, mode_c),
-        theme::paint(model, MUTED),
-        theme::paint(cwd, DIM)
-    );
-    let mut right: Vec<String> = Vec::new();
-    if images > 0 {
-        right.push(theme::paint(
-            &format!("+{images} image{}", if images == 1 { "" } else { "s" }),
-            theme::INFO,
-        ));
-    }
-    if yolo {
-        right.push(theme::paint("auto-approve", ERR));
-    }
-    if tokens > 0 {
-        right.push(theme::paint(&format!("{} tok", fmt_tokens(tokens)), DIM));
-    }
-    right.push(theme::paint("? help", FAINT));
-    line("");
-    line(&spread(&left, &right.join(&theme::paint(" · ", FAINT))));
-}
-
 /// Left text at its own indent, right text flush to the margin.
 fn spread(left: &str, right: &str) -> String {
     if right.is_empty() {
@@ -281,12 +254,13 @@ pub fn thinking_end(secs: f32, chars: usize) {
 
 pub fn tool_start(name: &str, cat: crate::tools::Category, desc: &str) {
     let c = theme::category_color(cat);
+    let label = crate::tools::display_name(name).unwrap_or(name);
     let width = super::term_width();
-    let d = theme::truncate(desc, width.saturating_sub(name.len() + 12).max(10));
+    let d = theme::truncate(desc, width.saturating_sub(label.len() + 12).max(10));
     line(&format!(
         "  {} {}  {}",
         theme::paint("⏺", c),
-        theme::paint_bold(name, c),
+        theme::paint_bold(label, c),
         theme::paint(&d, MUTED)
     ));
 }
