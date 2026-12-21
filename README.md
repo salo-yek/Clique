@@ -81,7 +81,7 @@ Then start it in your project folder:
 clique
 ```
 
-<img src="docs/screenshots/welcome.png" alt="Clique home screen: wordmark and framed composer centred together, with one line of context underneath" width="860">
+<img src="docs/screenshots/home.png" alt="Clique home screen: wordmark and framed composer centred together, with one line of context underneath" width="860">
 
 ### One-shot and pipes
 
