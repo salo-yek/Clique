@@ -279,6 +279,7 @@ async fn main() -> ExitCode {
             Input::Line(text) => {
                 let trimmed = text.trim();
                 if trimmed.is_empty() {
+                    app.editor.clear_submitted();
                     continue;
                 }
                 // `//text` sends a message that starts with a slash.
@@ -293,7 +294,10 @@ async fn main() -> ExitCode {
                         .strip_prefix('/')
                         .filter(|_| trimmed.starts_with("//"))
                         .unwrap_or(&text);
-                    app.push_user(msg.trim_end());
+                    let body = msg.trim_end();
+                    app.editor.clear_submitted();
+                    app.push_user(body);
+                    widgets::user_message(body);
                     true
                 };
                 if run {

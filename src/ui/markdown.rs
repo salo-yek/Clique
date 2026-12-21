@@ -8,7 +8,9 @@
 //! Control characters (including ESC) from the model are dropped so model output can't
 //! drive the terminal.
 
-use super::theme::{self, ACCENT, ACCENT2, CODE, DIM, FAINT, INLINE_CODE, MUTED};
+use super::theme::{
+    self, ACCENT, ACCENT2, CODE, DIM, FAINT, INLINE_CODE, MUTED, TEXT, THINK_LINE, THINK_TEXT,
+};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -70,7 +72,7 @@ impl Markdown {
 
     fn with_margin(width: usize, reasoning: bool) -> Self {
         let (margin, margin_w) = if reasoning {
-            (format!("  {} ", theme::paint("┊", FAINT)), 4)
+            (format!("  {} ", theme::paint("┊", THINK_LINE)), 4)
         } else {
             (format!("  {} ", theme::paint("▏", FAINT)), 4)
         };
@@ -121,9 +123,9 @@ impl Markdown {
 
     fn base_style(&self) -> String {
         if self.reasoning {
-            format!("{}{}", theme::italic(), theme::fg(DIM))
+            format!("{}{}", theme::italic(), theme::fg(THINK_TEXT))
         } else {
-            String::new()
+            theme::fg(TEXT)
         }
     }
 
@@ -260,10 +262,14 @@ impl Markdown {
             Decision::Buffer => self.mode = Mode::Buffer,
             Decision::Para(start) => self.begin_para(start),
             Decision::Heading(level, start) => {
-                let style = match level {
-                    1 | 2 => format!("{}{}", theme::bold(), theme::fg(ACCENT)),
-                    3 => format!("{}{}", theme::bold(), theme::fg(ACCENT2)),
-                    _ => theme::bold().to_string(),
+                let style = if self.reasoning {
+                    format!("{}{}{}", theme::italic(), theme::bold(), theme::fg(MUTED))
+                } else {
+                    match level {
+                        1 | 2 => format!("{}{}", theme::bold(), theme::fg(ACCENT)),
+                        3 => format!("{}{}", theme::bold(), theme::fg(ACCENT2)),
+                        _ => theme::bold().to_string(),
+                    }
                 };
                 let m = self.margin.clone();
                 let w = self.margin_w;
@@ -281,7 +287,7 @@ impl Markdown {
                     content_start += 4;
                     ("☑", theme::OK)
                 } else {
-                    (glyph, ACCENT)
+                    (glyph, if self.reasoning { MUTED } else { ACCENT })
                 };
                 let pad = " ".repeat(level * 2);
                 let prefix = format!("{}{pad}{} ", self.margin, theme::paint(glyph, colour));
@@ -293,7 +299,8 @@ impl Markdown {
             Decision::Ordered(num, level, start) => {
                 let level = level.min(4);
                 let pad = " ".repeat(level * 2);
-                let prefix = format!("{}{pad}{} ", self.margin, theme::paint(&num, ACCENT));
+                let num_col = if self.reasoning { MUTED } else { ACCENT };
+                let prefix = format!("{}{pad}{} ", self.margin, theme::paint(&num, num_col));
                 let w = self.margin_w + level * 2 + num.width() + 1;
                 let cont = format!("{}{}", self.margin, " ".repeat(w - self.margin_w));
                 let style = self.base_style();
@@ -497,11 +504,16 @@ impl Markdown {
             s.push_str(theme::strike());
         }
         if self.code {
-            s.push_str(&theme::fg(INLINE_CODE));
+            if self.reasoning {
+                s.push_str(&theme::fg(MUTED));
+            } else {
+                s.push_str(&theme::fg(INLINE_CODE));
+            }
         }
         if self.link {
             s.push_str(theme::underline());
-            s.push_str(&theme::fg(ACCENT2));
+            let link_col = if self.reasoning { MUTED } else { ACCENT2 };
+            s.push_str(&theme::fg(link_col));
         }
         s
     }
@@ -840,6 +852,20 @@ mod tests {
     fn strips_escape_sequences() {
         let out = render(&["evil \x1b[2Jclear"]);
         assert!(!out.contains('\x1b'));
+    }
+
+    #[test]
+    fn reasoning_uses_dotted_gutter() {
+        theme::init(true);
+        let mut md = Markdown::reasoning(60);
+        let mut s = String::new();
+        for c in ["# Plan\n", "\n", "- check `a` and *b*\n", "\n", "done"] {
+            s.push_str(&md.push(c));
+        }
+        s.push_str(&md.finish());
+        assert!(s.contains("  ┊ Plan"), "{s}");
+        assert!(s.contains("  ┊ • check a and b"), "{s}");
+        assert!(s.lines().all(|l| l.is_empty() || l.starts_with("  ┊ ")));
     }
 
     #[test]
