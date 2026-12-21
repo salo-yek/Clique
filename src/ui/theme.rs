@@ -25,10 +25,8 @@ pub const CODE: Rgb = Rgb(217, 212, 200);
 pub const INLINE_CODE: Rgb = Rgb(242, 178, 92);
 pub const THINK_TEXT: Rgb = Rgb(143, 138, 128); // quiet ink for reasoning
 pub const THINK_LINE: Rgb = Rgb(196, 150, 96); // muted amber for reasoning accents
-/// Field behind code blocks and chips.
+/// Field behind code blocks.
 pub const FIELD: Rgb = Rgb(38, 36, 32);
-/// Ink used on top of coloured chips.
-pub const CHIP_INK: Rgb = Rgb(22, 20, 18);
 
 /// 0 = none, 1 = 256 colours, 2 = truecolor
 static LEVEL: AtomicU8 = AtomicU8::new(2);
@@ -147,22 +145,17 @@ pub fn bg(c: Rgb) -> String {
     }
 }
 
-/// Text on a coloured field: dark ink over `c`, with a space of padding each side.
+/// A label in `c`, bold — the style for roles, keys and headings.
 pub fn chip(label: &str, c: Rgb) -> String {
-    let text = format!(" {label} ");
     if !enabled() {
-        return text;
+        return label.to_string();
     }
-    format!("{}{}{text}{}", bg(c), fg(CHIP_INK), reset())
+    format!("{}{}{label}{}", bold(), fg(c), reset())
 }
 
-/// Text on a quiet field: `c` ink over the neutral field colour.
+/// A quieter label in `c`.
 pub fn tag(label: &str, c: Rgb) -> String {
-    let text = format!(" {label} ");
-    if !enabled() {
-        return text;
-    }
-    format!("{}{}{text}{}", bg(FIELD), fg(c), reset())
+    paint(label, c)
 }
 
 pub fn category_color(cat: crate::tools::Category) -> Rgb {

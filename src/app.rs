@@ -372,21 +372,21 @@ impl App {
         widgets::banner();
         for p in &self.reg.providers {
             let row = match &p.status {
-                Status::Online(n) => Some((theme::chip("online", OK), TEXT, format!("{n} models"))),
+                Status::Online(n) => Some((theme::paint("●", OK), TEXT, format!("{n} models"))),
                 Status::Offline(why) if !p.spec.local || p.spec.id == "ollama" => {
-                    Some((theme::chip("offline", ERR), TEXT, why.clone()))
+                    Some((theme::paint("●", ERR), TEXT, why.clone()))
                 }
                 Status::Offline(_) => None,
                 Status::NoKey => Some((
-                    theme::tag("no key", DIM),
+                    theme::paint("○", FAINT),
                     DIM,
-                    "/key to connect".to_string(),
+                    "no key — /key to connect".to_string(),
                 )),
                 Status::Unchecked => None,
             };
-            if let Some((chip, name_c, note)) = row {
+            if let Some((dot, name_c, note)) = row {
                 line(&format!(
-                    "  {chip} {}  {}",
+                    "  {dot} {}  {}",
                     theme::paint(&p.spec.name, name_c),
                     theme::paint(&note, DIM)
                 ));

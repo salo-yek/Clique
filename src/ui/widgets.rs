@@ -40,7 +40,7 @@ pub fn kv(key: &str, value: &str) {
 
 pub fn section(title: &str) {
     line("");
-    line(&format!("  {}", theme::tag(title, ACCENT)));
+    line(&format!("  {}", theme::chip(title, ACCENT)));
 }
 
 // ── visual language ─────────────────────────────────────────────────────────
@@ -64,12 +64,12 @@ fn heavy_rule(n: usize) -> String {
 
 /// `  01 ` — the index of the turn, shared by the question and its answer.
 fn turn_chip(n: u32) -> String {
-    theme::tag(&format!("{n:02}"), MUTED)
+    theme::paint(&format!("{n:02}"), DIM)
 }
 
 /// Header line: gutter, turn chip, role chip, then a rule out to the margin.
 fn turn_header(n: u32, role: String) -> String {
-    let prefix = format!("  {} {role} ", turn_chip(n));
+    let prefix = format!("  {}  {role} ", turn_chip(n));
     let tail = rule_w().saturating_sub(theme::visible_width(&prefix).saturating_sub(2));
     if tail >= 8 {
         format!("{prefix}{}", rule(tail))
@@ -209,7 +209,7 @@ pub fn user_message(text: &str, turn: u32) {
 pub fn status_line(mode: &str, model: &str, cwd: &str, tokens: u64, images: usize, yolo: bool) {
     let mode_c: Rgb = if mode == "agent" { ACCENT } else { ACCENT2 };
     let left = format!(
-        "  {} {}  {}",
+        "  {}  {}  {}",
         theme::chip(mode, mode_c),
         theme::paint(model, MUTED),
         theme::paint(cwd, DIM)
@@ -336,7 +336,7 @@ pub fn shell_line(text: &str, is_err: bool) {
 /// What you can do next, and what the turn cost.
 pub fn footer(input: u64, output: u64, secs: f32, gen_secs: f32) {
     let key =
-        |k: &str, label: &str| format!("{} {}", theme::tag(k, MUTED), theme::paint(label, MUTED));
+        |k: &str, label: &str| format!("{} {}", theme::chip(k, TEXT), theme::paint(label, MUTED));
     let left = format!(
         "{BODY}{}  {}  {}",
         key("ctrl+r", "retry"),
@@ -394,7 +394,7 @@ pub fn permission(v: &PermissionView) -> Option<char> {
         ));
     }
     let key = |k: &str, label: &str, col: Rgb| {
-        format!("{} {}", theme::tag(k, col), theme::paint(label, MUTED))
+        format!("{} {}", theme::chip(k, col), theme::paint(label, MUTED))
     };
     let keys = [
         key("y", "yes", OK),
@@ -607,7 +607,7 @@ mod tests {
     fn turns_are_numbered() {
         theme::init(true);
         let head = turn_header(7, theme::chip("you", ACCENT2));
-        assert!(head.starts_with("   07   you"), "{head:?}");
+        assert!(head.starts_with("  07  you"), "{head:?}");
         assert!(!head.contains('▌'));
     }
 }
