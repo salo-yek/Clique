@@ -372,9 +372,10 @@ impl App {
     fn home_details(&self) -> Vec<String> {
         let mut out = Vec::new();
         out.push(format!(
-            "{}   {}",
+            "{}  {}  {}",
             theme::paint("one prompt for every model", MUTED),
-            theme::paint(concat!("v", env!("CARGO_PKG_VERSION")), FAINT)
+            theme::paint("·", FAINT),
+            theme::paint(concat!("v", env!("CARGO_PKG_VERSION")), DIM)
         ));
         let mut statuses: Vec<String> = Vec::new();
         for p in &self.reg.providers {
@@ -401,7 +402,7 @@ impl App {
         }
         if !statuses.is_empty() {
             out.push(String::new());
-            out.push(statuses.join("      "));
+            out.push(statuses.join("    "));
         }
         match &self.model {
             Some((p, m)) => {
@@ -409,12 +410,29 @@ impl App {
                 let label = info
                     .and_then(|i| i.label.clone())
                     .unwrap_or_else(|| m.clone());
-                let line = match info
-                    .map(|i| widgets::badges(&i.caps))
-                    .filter(|b| !b.is_empty())
-                {
-                    Some(b) => format!("{}   {}", theme::paint_bold(&label, TEXT), b),
-                    None => theme::paint_bold(&label, TEXT),
+                let mut parts: Vec<String> = Vec::new();
+                if let Some(c) = info.map(|i| &i.caps) {
+                    if c.tools == Some(true) {
+                        parts.push("tools".into());
+                    }
+                    if c.vision == Some(true) {
+                        parts.push("vision".into());
+                    }
+                    if c.thinking == Some(true) {
+                        parts.push("think".into());
+                    }
+                    if let Some(ctx) = c.context {
+                        parts.push(widgets::fmt_ctx(ctx));
+                    }
+                }
+                let line = if parts.is_empty() {
+                    theme::paint_bold(&label, TEXT)
+                } else {
+                    format!(
+                        "{}  {}",
+                        theme::paint_bold(&label, TEXT),
+                        theme::paint(&parts.join(" · "), DIM)
+                    )
                 };
                 out.push(line);
             }
@@ -428,7 +446,7 @@ impl App {
             Mode::Chat => ACCENT2,
         };
         out.push(format!(
-            "{}   {}   {}",
+            "{}  {}  {}",
             theme::chip(self.mode.name(), mode_c),
             theme::paint("·", FAINT),
             theme::paint(&tools::pretty_path(&self.cwd), DIM)
@@ -482,7 +500,7 @@ impl App {
             .map(|l| theme::visible_width(l))
             .max()
             .unwrap_or(0);
-        let total = mark.len() + details.len() + 3;
+        let total = mark.len() + details.len() + 5;
         let top = rows_n.saturating_sub(total) / 2;
         let mut out = "\n".repeat(top);
         let mpad = " ".repeat(width.saturating_sub(mark_w) / 2);
@@ -505,6 +523,7 @@ impl App {
         crate::ui::emit(&out);
         let panel = width.saturating_sub(8).clamp(12, 64);
         self.editor.indent = width.saturating_sub(panel) / 2;
+        self.editor.frame = true;
         self.editor.footer = Some(match hint {
             Some(h) => h.to_string(),
             None => "enter send · @ files · / commands · ? help".to_string(),

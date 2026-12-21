@@ -72,7 +72,7 @@ const WORDMARK: [&str; 6] = [
 pub fn wordmark() -> Vec<String> {
     WORDMARK
         .iter()
-        .map(|row| theme::paint(row, ACCENT))
+        .map(|row| theme::paint_bold(row, TEXT))
         .collect()
 }
 

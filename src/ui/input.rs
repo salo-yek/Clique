@@ -40,6 +40,8 @@ pub struct Editor {
     pub indent: usize,
     /// Dim hint drawn under the prompt while there is room for it.
     pub footer: Option<String>,
+    /// Draw the launcher composer between two quiet horizontal rules.
+    pub frame: bool,
     files: RefCell<FileCache>,
     last_rows: usize,
 }
@@ -83,6 +85,7 @@ impl Editor {
             root: PathBuf::from("."),
             indent: 0,
             footer: None,
+            frame: false,
             files: RefCell::new(FileCache {
                 at: Instant::now() - Duration::from_secs(10),
                 list: Vec::new(),
@@ -95,6 +98,7 @@ impl Editor {
     pub fn reset_layout(&mut self) {
         self.indent = 0;
         self.footer = None;
+        self.frame = false;
         self.last_rows = 0;
     }
 
@@ -439,6 +443,14 @@ impl Editor {
         }
         out.push_str("\x1b[J");
 
+        let panel_w = width.saturating_sub(2 * indent).max(20);
+        let rule = theme::paint(&"─".repeat(panel_w), FAINT);
+        if self.frame {
+            out.push_str(&margin);
+            out.push_str(&rule);
+            out.push_str("\r\n");
+        }
+
         let text: String = st.buf.iter().collect();
         let lines: Vec<&str> = text.split('\n').collect();
         let (cl, cc) = cursor_line_col(st);
@@ -453,45 +465,89 @@ impl Editor {
         let needle = text.trim_start_matches('/').to_string();
         let sel = st.sel.min(menu.len().saturating_sub(1));
 
+        let inner = if self.frame { "  " } else { "" };
+        let inner_w = inner.len();
+        let avail = if self.frame {
+            panel_w.saturating_sub(inner_w + pw).max(8)
+        } else {
+            width.saturating_sub(indent + pw).max(8)
+        };
         let mut row = 0usize;
         let mut cursor = (0usize, 0usize);
         let mut end = (0usize, 0usize);
         let mut end_w = 0usize;
-        for (i, l) in lines.iter().enumerate() {
-            if i > 0 {
-                out.push_str("\r\n");
+        if self.frame {
+            // The composer wraps inside its panel instead of across the terminal.
+            let mut rows: Vec<(usize, usize, String, bool)> = Vec::new();
+            for (i, l) in lines.iter().enumerate() {
+                for (k, (chunk, start)) in wrap_chunks(l, avail).into_iter().enumerate() {
+                    rows.push((i, start, chunk, k == 0));
+                }
             }
-            out.push_str(&margin);
-            out.push_str(if i == 0 { prompt } else { &cont });
-            if i == 0 && l.starts_with('/') {
-                let (cmd, rest) = l.split_at(l.find(' ').unwrap_or(l.len()));
-                out.push_str(&theme::paint(cmd, ACCENT));
-                out.push_str(rest);
-            } else {
-                out.push_str(l);
+            let last = rows.len().saturating_sub(1);
+            for (vi, (li, start, chunk, first)) in rows.iter().enumerate() {
+                if vi > 0 {
+                    out.push_str("\r\n");
+                }
+                out.push_str(&margin);
+                out.push_str(inner);
+                out.push_str(if *first && *li == 0 { prompt } else { &cont });
+                if *first && *li == 0 && chunk.starts_with('/') {
+                    let (cmd, rest) = chunk.split_at(chunk.find(' ').unwrap_or(chunk.len()));
+                    out.push_str(&theme::paint(cmd, ACCENT));
+                    out.push_str(rest);
+                } else {
+                    out.push_str(chunk);
+                }
+                let col = indent + inner_w + pw + str_width(chunk);
+                if *li == cl && *start <= cc {
+                    let before: String = chunk.chars().take(cc - *start).collect();
+                    cursor = (row, indent + inner_w + pw + str_width(&before));
+                }
+                if vi == last {
+                    end = (row, col);
+                    end_w = col;
+                }
+                row += 1;
             }
-            let lw = indent + pw + str_width(l);
-            if i == cl {
-                let before: String = l.chars().take(cc).collect();
-                let cw = indent + pw + str_width(&before);
-                cursor = (row + cw / width, cw % width);
+        } else {
+            for (i, l) in lines.iter().enumerate() {
+                if i > 0 {
+                    out.push_str("\r\n");
+                }
+                out.push_str(&margin);
+                out.push_str(inner);
+                out.push_str(if i == 0 { prompt } else { &cont });
+                if i == 0 && l.starts_with('/') {
+                    let (cmd, rest) = l.split_at(l.find(' ').unwrap_or(l.len()));
+                    out.push_str(&theme::paint(cmd, ACCENT));
+                    out.push_str(rest);
+                } else {
+                    out.push_str(l);
+                }
+                let lw = indent + inner_w + pw + str_width(l);
+                if i == cl {
+                    let before: String = l.chars().take(cc).collect();
+                    let cw = indent + inner_w + pw + str_width(&before);
+                    cursor = (row + cw / width, cw % width);
+                }
+                if i == lines.len() - 1 {
+                    let total = lw;
+                    end = (row + total / width, total % width);
+                    end_w = total;
+                }
+                row += lw.max(1).div_ceil(width);
             }
-            if i == lines.len() - 1 {
-                let total = lw;
-                end = (row + total / width, total % width);
-                end_w = total;
-            }
-            row += lw.max(1).div_ceil(width);
         }
         if !final_ && menu.is_empty() && st.buf.is_empty() {
             if let Some(p) = &self.placeholder {
-                let room = width.saturating_sub(indent + pw + 1);
+                let room = avail.saturating_sub(1);
                 if room > 8 {
                     out.push_str(&theme::paint(&theme::truncate(p, room), FAINT));
                 }
             }
         }
-        if end.1 == 0 && end_w > 0 {
+        if !self.frame && end.1 == 0 && end_w > 0 {
             out.push_str("\r\n");
         }
         let mut menu_rows = 0usize;
@@ -499,6 +555,12 @@ impl Editor {
         let row_w = super::widgets::rule_w()
             .min(width.saturating_sub(2 * indent + 2))
             .max(20);
+        if !final_ && !menu_open && self.frame {
+            out.push_str("\r\n");
+            out.push_str(&margin);
+            out.push_str(&rule);
+            menu_rows += 1;
+        }
         if !final_ && !menu_open {
             if let Some(f) = &self.footer {
                 let fw = theme::visible_width(f);
@@ -532,12 +594,12 @@ impl Editor {
                     format!("{} of {} · ↑↓ select · tab insert", fsel + 1, files.len())
                 }
             };
-            let left = format!("  {}", theme::chip(label, ACCENT));
-            let pad = (2 + row_w)
+            let left = theme::chip(label, ACCENT);
+            let pad = row_w
                 .saturating_sub(theme::visible_width(&left) + theme::visible_width(&info))
                 .max(2);
             out.push_str(&format!(
-                "\r\n{margin}{left}{}{}",
+                "\r\n{margin}{inner}{left}{}{}",
                 " ".repeat(pad),
                 theme::paint(&info, DIM)
             ));
@@ -620,8 +682,16 @@ impl Editor {
                 menu_rows += 1;
             }
         }
+        if !final_ && menu_open && self.frame {
+            out.push_str("\r\n");
+            out.push_str(&margin);
+            out.push_str(&rule);
+            menu_rows += 1;
+        }
+        let base = usize::from(self.frame);
         let target = if final_ { end } else { cursor };
-        let now = end.0 + menu_rows;
+        let target = (target.0 + base, target.1);
+        let now = end.0 + base + menu_rows;
         if now > target.0 {
             out.push_str(&format!("\x1b[{}A", now - target.0));
         }
@@ -789,6 +859,27 @@ fn str_width(s: &str) -> usize {
     s.chars().map(|c| c.width().unwrap_or(0)).sum()
 }
 
+/// Split a logical line into visual chunks of at most `w` columns, each paired
+/// with the index of its first character in the line.
+fn wrap_chunks(line: &str, w: usize) -> Vec<(String, usize)> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut start = 0usize;
+    let mut used = 0usize;
+    for (i, c) in line.chars().enumerate() {
+        let cw = c.width().unwrap_or(0);
+        if used + cw > w && !cur.is_empty() {
+            out.push((std::mem::take(&mut cur), start));
+            start = i;
+            used = 0;
+        }
+        cur.push(c);
+        used += cw;
+    }
+    out.push((cur, start));
+    out
+}
+
 fn insert(st: &mut State, c: char) {
     let c = if c == '\t' { ' ' } else { c };
     st.buf.insert(st.cur, c);
@@ -894,6 +985,19 @@ mod tests {
             cur,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn chunks_wrap_inside_the_panel() {
+        assert_eq!(
+            wrap_chunks("abcdefgh", 3),
+            vec![
+                ("abc".to_string(), 0),
+                ("def".to_string(), 3),
+                ("gh".to_string(), 6)
+            ]
+        );
+        assert_eq!(wrap_chunks("", 4), vec![(String::new(), 0)]);
     }
 
     #[test]
