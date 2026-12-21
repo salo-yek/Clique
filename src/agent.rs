@@ -190,6 +190,8 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
 
         // ── stream ────────────────────────────────────────────────────────
         let show_thinking = app.cfg.show_thinking;
+        // Continuation steps only get a dot once they have something to show.
+        let mut header_shown = step == 1;
         let mut spinner = if plain {
             None
         } else {
@@ -223,6 +225,10 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
                             }
                             if !thinking_started {
                                 thinking_started = true;
+                                if !header_shown && !plain {
+                                    header_shown = true;
+                                    widgets::assistant_header(&label, true);
+                                }
                                 widgets::thinking_start();
                             }
                             emit(&rmd.push(&r));
@@ -249,6 +255,10 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
                             text_started = true;
                             if let Some(s) = spinner.as_mut() {
                                 s.stop();
+                            }
+                            if !header_shown && !plain {
+                                header_shown = true;
+                                widgets::assistant_header(&label, true);
                             }
                             if reasoning_chars > 0 {
                                 if show_thinking {
@@ -417,9 +427,6 @@ pub async fn run_turn(app: &mut App) -> Result<()> {
         if aborted {
             widgets::warn("stopped");
             return Ok(());
-        }
-        if !plain {
-            widgets::assistant_header(&label, true);
         }
     }
     if step >= app.cfg.max_agent_steps {

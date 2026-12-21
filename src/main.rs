@@ -256,7 +256,7 @@ async fn main() -> ExitCode {
     }
 
     let mut last_interrupt: Option<Instant> = None;
-    app.editor.placeholder = Some("Describe a task · @ files · / commands · ? help".into());
+    app.editor.placeholder = Some("Ask anything · / commands · @ files · ? help".into());
     loop {
         app.show_status();
         let (p, w) = widgets::prompt(app.mode == Mode::Agent);

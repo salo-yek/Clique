@@ -502,10 +502,6 @@ impl Editor {
                     format!("{} of {} · ↑↓ select · tab insert", fsel + 1, files.len())
                 }
             };
-            out.push_str(&format!(
-                "\r\n  {}",
-                theme::paint(&"─".repeat(row_w), FAINT)
-            ));
             let left = format!("  {}", theme::chip(label, ACCENT));
             let pad = (2 + row_w)
                 .saturating_sub(theme::visible_width(&left) + theme::visible_width(&info))
@@ -515,7 +511,7 @@ impl Editor {
                 " ".repeat(pad),
                 theme::paint(&info, DIM)
             ));
-            menu_rows += 2;
+            menu_rows += 1;
         }
         if !files.is_empty() {
             let fsel = st.sel.min(files.len().saturating_sub(1));

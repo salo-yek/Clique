@@ -48,15 +48,6 @@ pub fn keycap(k: &str) -> String {
     theme::chip(k, TEXT)
 }
 
-/// `key label   key label …` — key caps with quiet labels.
-pub fn keys_hint(pairs: &[(&str, &str)]) -> String {
-    pairs
-        .iter()
-        .map(|(k, label)| format!("{} {}", keycap(k), theme::paint(label, MUTED)))
-        .collect::<Vec<_>>()
-        .join("   ")
-}
-
 // ── visual language ─────────────────────────────────────────────────────────
 //
 // A quiet, marker-led transcript. The block wordmark opens the session; every
@@ -66,10 +57,6 @@ pub fn keys_hint(pairs: &[(&str, &str)]) -> String {
 
 pub fn rule_w() -> usize {
     super::term_width().saturating_sub(4).clamp(16, 96)
-}
-
-pub fn rule(n: usize) -> String {
-    theme::paint(&"─".repeat(n), FAINT)
 }
 
 /// "Clique" in a slanted ASCII face, from the classic `slant` figlet alphabet.
@@ -237,7 +224,6 @@ pub fn status_line(mode: &str, model: &str, cwd: &str, tokens: u64, images: usiz
     }
     right.push(theme::paint("? help", FAINT));
     line("");
-    line(&format!("  {}", rule(rule_w())));
     line(&spread(&left, &right.join(&theme::paint(" · ", FAINT))));
 }
 
@@ -257,11 +243,7 @@ fn spread(left: &str, right: &str) -> String {
 pub fn assistant_header(label: &str, continuation: bool) {
     line("");
     if continuation {
-        line(&format!(
-            "  {} {}",
-            theme::paint("⏺", FAINT),
-            theme::paint(label, DIM)
-        ));
+        line(&format!("  {}", theme::paint("⏺", FAINT)));
     } else {
         line(&format!(
             "  {} {}",
@@ -271,19 +253,11 @@ pub fn assistant_header(label: &str, continuation: bool) {
     }
 }
 
-fn words_phrase(chars: usize) -> String {
-    let words = (chars / 5).max(1);
-    format!("~{} words", fmt_tokens(words as u64))
-}
-
-fn thought_line(secs: f32, chars: usize) -> String {
+fn thought_line(secs: f32, _chars: usize) -> String {
     format!(
         "{BODY}{} {}",
         theme::paint("✦", THINK_LINE),
-        theme::paint_italic(
-            &format!("thought for {secs:.1}s · {}", words_phrase(chars)),
-            DIM
-        )
+        theme::paint_italic(&format!("thought for {secs:.1}s"), DIM)
     )
 }
 
@@ -345,21 +319,18 @@ pub fn shell_line(text: &str, is_err: bool) {
     line(&format!("{BODY}  {}", theme::paint(&t, c)));
 }
 
-/// What you can do next, and what the turn cost.
-pub fn footer(input: u64, output: u64, secs: f32, gen_secs: f32) {
+/// A quiet completion line: how long the turn took and what it cost.
+pub fn footer(input: u64, output: u64, secs: f32, _gen_secs: f32) {
     let left = format!(
-        "{BODY}{}",
-        keys_hint(&[("ctrl+r", "retry"), ("ctrl+y", "copy"), ("/undo", "undo")])
+        "{BODY}{} {}",
+        theme::paint("✓", OK),
+        theme::paint(&format!("done in {secs:.1}s"), DIM)
     );
     let mut parts = Vec::new();
     if input > 0 || output > 0 {
         parts.push(format!("{} in", fmt_tokens(input)));
         parts.push(format!("{} out", fmt_tokens(output)));
-        if gen_secs > 0.2 && output > 0 {
-            parts.push(format!("{:.0} tok/s", output as f32 / gen_secs));
-        }
     }
-    parts.push(format!("{secs:.1}s"));
     line("");
     line(&spread(&left, &theme::paint(&parts.join(" · "), DIM)));
 }
@@ -387,7 +358,7 @@ pub fn permission(v: &PermissionView) -> Option<char> {
         crate::tools::Category::Compute => "compute something",
     };
     let head = format!(
-        "  {} {}  {}",
+        "  {} {}  {}?",
         theme::paint("⏺", WARN),
         theme::paint_bold("Allow", WARN),
         theme::paint_bold(v.tool, c)
@@ -448,10 +419,7 @@ fn choose_option(options: &[(char, &str, Rgb)]) -> Option<usize> {
     }
     let row_w = rule_w().saturating_sub(2);
     let draw = |sel: usize| {
-        let mut out = format!(
-            "{BODY}{}\r\n",
-            theme::paint("↑↓ choose · enter confirm · esc stop", DIM)
-        );
+        let mut out = String::new();
         for (i, (k, label, col)) in options.iter().enumerate() {
             let key = if *k == '\x1b' {
                 "esc".to_string()
@@ -506,14 +474,14 @@ fn choose_option(options: &[(char, &str, Rgb)]) -> Option<usize> {
                     }
                     _ => continue,
                 }
-                emit(&format!("\x1b[{}A\x1b[J{}", options.len() + 1, draw(sel)));
+                emit(&format!("\x1b[{}A\x1b[J{}", options.len(), draw(sel)));
             }
             Ok(_) => {}
             Err(_) => break None,
         }
     };
     let _ = terminal::disable_raw_mode();
-    emit(&format!("\x1b[{}A\x1b[J", options.len() + 1));
+    emit(&format!("\x1b[{}A\x1b[J", options.len()));
     res
 }
 
@@ -574,7 +542,7 @@ pub fn init_inquire() {
         rc.scroll_down_prefix = Styled::new("↓").with_fg(rgb(DIM));
         rc.selected_option = Some(
             StyleSheet::new()
-                .with_fg(rgb(ACCENT))
+                .with_fg(rgb(TEXT))
                 .with_attr(Attributes::BOLD),
         );
         rc.option = StyleSheet::new().with_fg(rgb(TEXT));

@@ -403,46 +403,22 @@ impl App {
                 let label = info
                     .and_then(|i| i.label.clone())
                     .unwrap_or_else(|| m.clone());
-                widgets::kv(
-                    "model",
-                    &format!(
-                        "{}  {}",
-                        theme::paint_bold(&label, TEXT),
-                        theme::paint(&format!("{p}/{m}"), DIM)
-                    ),
-                );
-                if let Some(b) = info
+                match info
                     .map(|i| widgets::badges(&i.caps))
                     .filter(|b| !b.is_empty())
                 {
-                    widgets::kv("", &b);
+                    Some(b) => line(&format!("  {}  {}", theme::paint_bold(&label, TEXT), b)),
+                    None => line(&format!("  {}", theme::paint_bold(&label, TEXT))),
                 }
             }
-            None => widgets::kv(
-                "model",
-                &theme::paint(
-                    "none — run Ollama locally or connect OpenRouter with /key",
-                    WARN,
-                ),
-            ),
+            None => line(&format!(
+                "  {}",
+                theme::paint(
+                    "no model yet — run Ollama locally or connect OpenRouter with /key",
+                    WARN
+                )
+            )),
         }
-        let mode_desc = match self.mode {
-            Mode::Agent => format!(
-                "{}  {}",
-                theme::chip("agent", ACCENT),
-                theme::paint("tools on · asks before changing anything", DIM)
-            ),
-            Mode::Chat => format!(
-                "{}  {}",
-                theme::chip("chat", ACCENT2),
-                theme::paint("plain conversation", DIM)
-            ),
-        };
-        widgets::kv("mode", &mode_desc);
-        widgets::kv(
-            "folder",
-            &theme::paint(&tools::pretty_path(&self.cwd), MUTED),
-        );
         let any_online = self
             .reg
             .providers
@@ -484,27 +460,18 @@ impl App {
                 ));
             }
         }
-        line("");
-        line(&format!("  {}", widgets::rule(widgets::rule_w())));
-        line("");
-        line(&format!(
-            "  {}",
-            widgets::keys_hint(&[
-                ("enter", "send"),
-                ("alt+enter", "new line"),
-                ("@", "files"),
-                ("/", "commands"),
-                ("tab", "complete"),
-                ("?", "help"),
-            ])
-        ));
     }
 
     pub fn show_status(&self) {
         let model = self
             .model
             .as_ref()
-            .map(|(_, m)| m.clone())
+            .map(|(p, m)| {
+                self.reg
+                    .model(p, m)
+                    .and_then(|i| i.label.clone())
+                    .unwrap_or_else(|| m.clone())
+            })
             .unwrap_or_else(|| "no model".into());
         let cwd = tools::pretty_path(&self.cwd);
         widgets::status_line(
