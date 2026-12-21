@@ -38,9 +38,10 @@ impl Spinner {
                     let mut out = std::io::stdout().lock();
                     let _ = write!(
                         out,
-                        "\r\x1b[2K  {frame} {} {}",
+                        "\r\x1b[2K  {frame} {} {} {}",
                         theme::paint(&label, MUTED),
-                        theme::paint(&format!("{secs:.1}s"), DIM)
+                        theme::paint(&format!("{secs:.1}s"), DIM),
+                        theme::paint("· ctrl+c cancels", theme::FAINT)
                     );
                     let _ = out.flush();
                     i += 1;

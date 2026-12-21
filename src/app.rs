@@ -468,15 +468,29 @@ impl App {
             );
             step("3", "/model", "pick a model, then just type a message");
         }
+        if self.history.is_empty() {
+            widgets::section("Start here");
+            for tip in [
+                "ask anything — “explain this repo”, “find TODOs”, “write a commit message”",
+                "agent mode: the model can read, search, run and edit — it asks before changing anything",
+                "chat mode: plain conversation, no tools (/mode switches)",
+            ] {
+                line(&format!("    {}", theme::paint(tip, MUTED)));
+            }
+        }
         line("");
         line(&format!("  {}", widgets::rule(widgets::rule_w())));
         line("");
         line(&format!(
             "  {}",
-            theme::paint(
-                "/help commands  ·  tab completes  ·  ↑ history  ·  alt+enter newline  ·  ctrl+c cancels",
-                DIM
-            )
+            widgets::keys_hint(&[
+                ("enter", "send"),
+                ("alt+enter", "newline"),
+                ("tab", "complete"),
+                ("↑", "history"),
+                ("ctrl+c", "cancel"),
+                ("?", "help"),
+            ])
         ));
     }
 
@@ -761,7 +775,7 @@ impl App {
         for (k, d) in keys {
             line(&format!(
                 "  {}{}{}",
-                theme::paint(k, ACCENT2),
+                widgets::keycap(k),
                 " ".repeat(34usize.saturating_sub(k.chars().count())),
                 theme::paint(d, MUTED)
             ));

@@ -43,6 +43,20 @@ pub fn section(title: &str) {
     line(&format!("  {}", theme::chip(title, ACCENT)));
 }
 
+/// A key you can press, in bold ink.
+pub fn keycap(k: &str) -> String {
+    theme::chip(k, TEXT)
+}
+
+/// `key label   key label …` — key caps with quiet labels.
+pub fn keys_hint(pairs: &[(&str, &str)]) -> String {
+    pairs
+        .iter()
+        .map(|(k, label)| format!("{} {}", keycap(k), theme::paint(label, MUTED)))
+        .collect::<Vec<_>>()
+        .join("   ")
+}
+
 // ── visual language ─────────────────────────────────────────────────────────
 //
 // "Index": every turn is a numbered entry. A turn number and a role chip open it,
@@ -227,6 +241,7 @@ pub fn status_line(mode: &str, model: &str, cwd: &str, tokens: u64, images: usiz
     if tokens > 0 {
         right.push(theme::paint(&format!("{} tok", fmt_tokens(tokens)), DIM));
     }
+    right.push(theme::paint("? help", FAINT));
     line("");
     line(&format!("  {}", rule(rule_w())));
     line(&spread(&left, &right.join(&theme::paint(" · ", FAINT))));
@@ -335,13 +350,9 @@ pub fn shell_line(text: &str, is_err: bool) {
 
 /// What you can do next, and what the turn cost.
 pub fn footer(input: u64, output: u64, secs: f32, gen_secs: f32) {
-    let key =
-        |k: &str, label: &str| format!("{} {}", theme::chip(k, TEXT), theme::paint(label, MUTED));
     let left = format!(
-        "{BODY}{}  {}  {}",
-        key("ctrl+r", "retry"),
-        key("ctrl+y", "copy"),
-        key("/undo", "undo")
+        "{BODY}{}",
+        keys_hint(&[("ctrl+r", "retry"), ("ctrl+y", "copy"), ("/undo", "undo")])
     );
     let mut parts = Vec::new();
     if input > 0 || output > 0 {
@@ -377,6 +388,22 @@ pub fn permission(v: &PermissionView) -> Option<char> {
     let tail = target.saturating_sub(theme::visible_width(&head) + 1);
     line("");
     line(&format!("{head} {}", rule(tail)));
+    let verb = match v.category {
+        crate::tools::Category::Write => "change a file",
+        crate::tools::Category::Delete => "delete a file",
+        crate::tools::Category::Shell => "run a shell command",
+        crate::tools::Category::Network => "access the network",
+        crate::tools::Category::Read => "read a file",
+        crate::tools::Category::System => "inspect the system",
+        crate::tools::Category::Compute => "compute something",
+    };
+    line(&format!(
+        "{BODY}{}",
+        theme::paint(
+            &format!("Clique wants to {verb} — check the details below."),
+            MUTED
+        )
+    ));
     for l in v.what.lines().take(6) {
         line(&format!(
             "{BODY}{}",
@@ -397,14 +424,14 @@ pub fn permission(v: &PermissionView) -> Option<char> {
         format!("{} {}", theme::chip(k, col), theme::paint(label, MUTED))
     };
     let keys = [
-        key("y", "yes", OK),
-        key("s", "session", OK),
-        key("a", "always", OK),
-        key("n", "no", ERR),
-        key("N", "never", ERR),
+        key("y", "allow once", OK),
+        key("s", "allow for this session", OK),
+        key("a", "always allow", OK),
+        key("n", "deny", ERR),
+        key("N", "never ask", ERR),
         key("esc", "stop", DIM),
     ]
-    .join("  ");
+    .join("   ");
     emit(&format!("{BODY}{keys} "));
     let keys_w = BODY.len() + theme::visible_width(&keys);
     let choice = super::input::read_choice(&['y', 's', 'a', 'n', 'N', '\n']);
