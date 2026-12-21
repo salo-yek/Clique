@@ -61,12 +61,12 @@ pub fn rule_w() -> usize {
 
 /// "Clique" in a slanted ASCII face, from the classic `slant` figlet alphabet.
 const WORDMARK: [&str; 6] = [
-    r"   _________",
-    r"  / ____/ (_)___ ___  _____",
-    r" / /   / / / __ `/ / / / _ \",
-    r"/ /___/ / / /_/ / /_/ /  __/",
-    r"\____/_/_/\__, /\__,_/\___/",
-    r"            /_/",
+    r"   ______      __      _",
+    r"  / ____/     / /     (_)    ____ _    __  __    ___",
+    r" / /    / /    / /   / __ `/   / / / /   / _ \",
+    r"/ /___   / /   / /  / /_/ /  / /_/ /  /  __/",
+    r"\____/  /_/  /_/  \__, /  \__,_/  \___/",
+    r"        /_/",
 ];
 
 pub fn wordmark() -> Vec<String> {
@@ -721,6 +721,12 @@ mod tests {
     #[test]
     fn wordmark_is_ascii() {
         assert!(WORDMARK.iter().all(|row| row.is_ascii()));
+        let width = WORDMARK
+            .iter()
+            .map(|r| r.chars().count())
+            .max()
+            .unwrap_or(0);
+        assert!((40..=60).contains(&width));
     }
 
     #[test]
